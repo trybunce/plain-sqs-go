@@ -9,6 +9,9 @@ import (
 // Config has the values of the sqs-plain connection in config/queue.php and of
 // config/sqs-plain.php.
 type Config struct {
+	// Connection is the connection name in FailedJob. The default is "sqs-plain".
+	Connection string
+
 	// Key and Secret are static AWS credentials, and Token is an optional session
 	// token. If Key or Secret is empty, Connect uses the default AWS credential
 	// chain. NewQueue ignores these three values, Region and Endpoint.

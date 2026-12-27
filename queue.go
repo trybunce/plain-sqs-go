@@ -43,6 +43,9 @@ func NewQueue(client SQSAPI, cfg Config) (*Queue, error) {
 	if cfg.DefaultHandler == "" {
 		return nil, errors.New("plainsqs: Config.DefaultHandler is empty")
 	}
+	if cfg.Connection == "" {
+		cfg.Connection = "sqs-plain"
+	}
 	cfg.Key, cfg.Secret, cfg.Token = "", "", "" // do not keep secrets that a log could show
 	cfg.Handlers = maps.Clone(cfg.Handlers)
 	return &Queue{client: client, cfg: cfg}, nil

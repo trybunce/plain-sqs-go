@@ -16,15 +16,21 @@ import (
 type Job struct {
 	client   SQSAPI
 	queueURL string
+	handler  string
 	message  types.Message
 	attempts int
 	data     json.RawMessage
 	dataErr  error
 	rawBody  []byte
+
+	// The worker reads these values after the handler returns.
+	deleted  bool
+	released bool
+	failErr  error
 }
 
 func newJob(client SQSAPI, queueURL, handler string, message types.Message) (*Job, error) {
-	job := &Job{client: client, queueURL: queueURL, message: message}
+	job := &Job{client: client, queueURL: queueURL, handler: handler, message: message}
 
 	var err error
 	if job.attempts, err = strconv.Atoi(message.Attributes["ApproximateReceiveCount"]); err != nil {
@@ -68,12 +74,17 @@ func (j *Job) Delete(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("plainsqs: delete message %s: %w", j.ID(), err)
 	}
+	j.deleted = true
 	return nil
 }
 
 // Release makes the message available again after the delay. The maximum delay
-// is 12 hours.
+// is 12 hours. The next delivery is a new attempt, so the handler gets the
+// message again only if Worker.Tries permits it.
 func (j *Job) Release(ctx context.Context, delay time.Duration) error {
+	// Set this also if the call fails. The worker must not delete the message,
+	// and SQS delivers it again after the visibility timeout.
+	j.released = true
 	_, err := j.client.ChangeMessageVisibility(ctx, &sqs.ChangeMessageVisibilityInput{
 		QueueUrl:          &j.queueURL,
 		ReceiptHandle:     j.message.ReceiptHandle,
@@ -83,4 +94,14 @@ func (j *Job) Release(ctx context.Context, delay time.Duration) error {
 		return fmt.Errorf("plainsqs: release message %s: %w", j.ID(), err)
 	}
 	return nil
+}
+
+// Fail marks the message as failed. After the handler returns, the worker gives
+// the message to OnFailed and does not try it again. If err is nil, the error is
+// ErrManuallyFailed.
+func (j *Job) Fail(err error) {
+	if err == nil {
+		err = ErrManuallyFailed
+	}
+	j.failErr = err
 }
