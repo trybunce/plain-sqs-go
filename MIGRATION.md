@@ -73,6 +73,7 @@ This package is a port of [dusterio/laravel-plain-sqs](https://github.com/duster
 | 6 | An empty `key` or `secret` does not work ([#68](https://github.com/dusterio/laravel-plain-sqs/pull/68)). | `Connect` uses the default AWS credential chain. | Nothing. |
 | 7 | Each message gets a new handler object. | All messages use the same handler value. | Do not keep the data of a message in the handler. |
 | 8 | An AWS SDK from before November 2023 sends requests to the host in `prefix` ([aws-sdk-php #2823](https://github.com/aws/aws-sdk-php/pull/2823)). | The SDK sends requests to the AWS endpoint of the region. | For a VPC endpoint or a local SQS, set `Endpoint`. |
+| 9 | If the receive call of a queue fails, the worker does not look in the queues after it. | The worker writes the error to the log and looks in the next queue. | Nothing. |
 
 These things can look like errors, but they are the same in PHP and Go:
 

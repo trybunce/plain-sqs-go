@@ -514,6 +514,32 @@ func TestProcessNextCompletesTheReceiveCall(t *testing.T) {
 	}
 }
 
+// brokenQueue is an SQS in which the queue "music" does not work.
+type brokenQueue struct{ *fakeSQS }
+
+func (b brokenQueue) ReceiveMessage(ctx context.Context, in *sqs.ReceiveMessageInput, _ ...func(*sqs.Options)) (*sqs.ReceiveMessageOutput, error) {
+	if strings.HasSuffix(*in.QueueUrl, "/music") {
+		return nil, errors.New("broken")
+	}
+	return b.fakeSQS.ReceiveMessage(ctx, in)
+}
+
+func TestProcessNextBrokenQueue(t *testing.T) {
+	client := &fakeSQS{}
+	client.send(t, "updates", `{}`)
+	handler := HandlerFunc(func(context.Context, *Job, json.RawMessage) error { return nil })
+	worker, _ := newTestWorker(t, brokenQueue{client}, handler)
+	worker.Register("MusicJob", handler)
+	worker.Queues = []string{"music", "updates"}
+
+	if found, err := worker.ProcessNext(t.Context()); !found || err == nil || !strings.Contains(err.Error(), "broken") {
+		t.Errorf("got %v and %v, want true and the error of the queue music", found, err)
+	}
+	if len(client.messages) != 0 {
+		t.Error("the message in the queue updates is not handled")
+	}
+}
+
 func TestProcessNextReceiveError(t *testing.T) {
 	broken := errors.New("broken")
 	worker, _ := newTestWorker(t, &fakeSQS{errs: map[string]error{"ReceiveMessage": broken}}, failingHandler{})

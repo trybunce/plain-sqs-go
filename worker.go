@@ -151,8 +151,9 @@ func (w *Worker) Run(ctx context.Context) error {
 // ProcessNext handles one message, as queue:work --once does. found is false if
 // all queues are empty or if ctx ended.
 //
-// The error is a setup error or a receive error. The error of a handler goes to
-// Logger, and after the last try to OnFailed.
+// The error is a setup error or a receive error. After a receive error, the
+// worker looks in the next queue, so found can also be true. The error of a
+// handler goes to Logger, and after the last try to OnFailed.
 func (w *Worker) ProcessNext(ctx context.Context) (found bool, err error) {
 	if err := w.validate(); err != nil {
 		return false, err
@@ -186,18 +187,19 @@ func (w *Worker) validate() error {
 func (w *Worker) next(ctx context.Context) (found bool, err error) {
 	for _, queue := range w.Queues {
 		if ctx.Err() != nil {
-			return false, nil
+			break
 		}
-		job, err := w.queue.Pop(context.WithoutCancel(ctx), queue)
-		if err != nil {
-			return false, err
+		job, popErr := w.queue.Pop(context.WithoutCancel(ctx), queue)
+		if popErr != nil {
+			err = errors.Join(err, popErr) // the next queue can still work
+			continue
 		}
 		if job != nil {
 			w.process(context.WithoutCancel(ctx), job)
-			return true, nil
+			return true, err
 		}
 	}
-	return false, nil
+	return false, err
 }
 
 func (w *Worker) process(ctx context.Context, job *Job) {
