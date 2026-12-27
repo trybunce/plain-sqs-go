@@ -47,6 +47,7 @@ func TestProcessNextResult(t *testing.T) {
 	const backoff, release, timeout = 7 * time.Second, 5 * time.Second, 20 * time.Second
 	boom := errors.New("boom")
 
+	returnNil := func(context.Context, *Job, json.RawMessage) error { return nil }
 	returnError := func(context.Context, *Job, json.RawMessage) error { return boom }
 	releaseAndReturn := func(err error) HandlerFunc {
 		return func(ctx context.Context, job *Job, _ json.RawMessage) error {
@@ -77,7 +78,8 @@ func TestProcessNextResult(t *testing.T) {
 		visible time.Duration // the time until SQS delivers the message again
 		failure string        // the error that OnFailed gets
 	}{
-		{"success", 1, func(context.Context, *Job, json.RawMessage) error { return nil }, deleted, ""},
+		{"success", 1, returnNil, deleted, ""},
+		{"success with no limit of tries", 0, returnNil, deleted, ""},
 
 		{"error", 3, returnError, backoff, ""},
 		{"error with no limit of tries", 0, returnError, backoff, ""},
@@ -309,6 +311,21 @@ func TestReleaseErrorKeepsTheMessage(t *testing.T) {
 
 	if len(client.messages) != 1 {
 		t.Error("the message is lost")
+	}
+}
+
+func TestDeleteErrorDeletesAgain(t *testing.T) {
+	client := &fakeSQS{errs: map[string]error{"DeleteMessage": errors.New("no network")}}
+	client.send(t, "updates", `{}`)
+	worker, _ := newTestWorker(t, client, HandlerFunc(func(ctx context.Context, job *Job, _ json.RawMessage) error {
+		_ = job.Delete(ctx) // the handler ignores the error
+		client.errs = nil   // the network is back
+		return nil
+	}))
+	processNext(t, worker)
+
+	if len(client.messages) != 0 {
+		t.Error("SQS delivers the message again")
 	}
 }
 
