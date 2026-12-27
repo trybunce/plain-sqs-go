@@ -1,0 +1,51 @@
+package plainsqs
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// Config has the values of the sqs-plain connection in config/queue.php and of
+// config/sqs-plain.php.
+type Config struct {
+	// Prefix is the queue URL without the queue name, for example
+	// https://sqs.eu-west-1.amazonaws.com/123456789012.
+	Prefix string
+
+	// Queue is the default queue: a name or a full URL.
+	Queue string
+
+	// Handlers maps a queue name to a handler name.
+	Handlers map[string]string
+
+	// DefaultHandler is the handler name for a queue that is not in Handlers.
+	DefaultHandler string
+}
+
+// queueURL returns the URL of a queue. The queue is a name, a full URL, or ""
+// for the default queue.
+func (c Config) queueURL(queue string) (string, error) {
+	if queue == "" {
+		queue = c.Queue
+	}
+	if queue == "" {
+		return "", errors.New("plainsqs: no queue: set Config.Queue or give a queue name")
+	}
+	if strings.Contains(queue, "://") {
+		return queue, nil
+	}
+	if c.Prefix == "" {
+		return "", fmt.Errorf("plainsqs: queue %q is not a URL, and Config.Prefix is empty", queue)
+	}
+	return strings.TrimRight(c.Prefix, "/") + "/" + queue, nil
+}
+
+// handlerName returns the name of the handler for a queue URL.
+func (c Config) handlerName(url string) string {
+	name := url[strings.LastIndex(url, "/")+1:]
+	if handler, ok := c.Handlers[name]; ok {
+		return handler
+	}
+	return c.DefaultHandler
+}
