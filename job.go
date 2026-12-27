@@ -100,10 +100,13 @@ func (j *Job) Release(ctx context.Context, delay time.Duration) error {
 }
 
 // Fail marks the message as failed. After the handler returns, the worker gives
-// the message to OnFailed and does not try it again. If err is nil, the error is
-// ErrManuallyFailed. As in PHP, Fail has no effect after Delete.
+// the message to OnFailed and deletes it, also if there are more tries. If err is
+// nil, the error is ErrManuallyFailed.
+//
+// As in PHP, only the first call has an effect, and Fail has no effect after
+// Delete.
 func (j *Job) Fail(err error) {
-	if j.deleted {
+	if j.deleted || j.failErr != nil {
 		return
 	}
 	if err == nil {

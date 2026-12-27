@@ -102,6 +102,11 @@ func TestProcessNextResult(t *testing.T) {
 			job.Fail(boom)
 			return job.Release(ctx, release)
 		}, deleted, "boom"},
+		{"fail two times", 3, func(_ context.Context, job *Job, _ json.RawMessage) error {
+			job.Fail(boom)
+			job.Fail(errors.New("second error"))
+			return nil
+		}, deleted, "boom"},
 		{"fail and delete", 3, func(ctx context.Context, job *Job, _ json.RawMessage) error {
 			job.Fail(boom)
 			return job.Delete(ctx)
