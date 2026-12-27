@@ -17,7 +17,7 @@ var (
 	ErrMaxAttempts = errors.New("plainsqs: too many attempts")
 
 	// ErrTimeout means that a handler returned an error after Worker.Timeout.
-	ErrTimeout = errors.New("plainsqs: handler timeout")
+	ErrTimeout = errors.New("plainsqs: timeout")
 
 	// ErrManuallyFailed is the error of a message after Job.Fail(nil).
 	ErrManuallyFailed = errors.New("plainsqs: handler marked the message as failed")
@@ -81,6 +81,8 @@ type Worker struct {
 	// context of the handler ends, and the handler must return. The timeout must
 	// be shorter than the visibility timeout of the queue. If it is not, SQS
 	// delivers the message again while the handler runs.
+	//
+	// Failed and OnFailed each have the same time limit.
 	Timeout time.Duration
 
 	// Sleep is the wait time of Run when all queues are empty. After a receive
@@ -197,10 +199,7 @@ func (w *Worker) next(ctx context.Context) (found bool, err error) {
 }
 
 func (w *Worker) process(ctx context.Context, job *Job) {
-	err := ErrMaxAttempts
-	if w.Tries <= 0 || job.attempts <= w.Tries {
-		err = w.handle(ctx, job)
-	}
+	err := w.handle(ctx, job)
 	if err = errors.Join(err, w.settle(ctx, job, err)); err != nil {
 		w.logger().ErrorContext(ctx, "plainsqs: message error",
 			"message_id", job.ID(), "queue", job.queueURL, "attempt", job.attempts,
@@ -212,21 +211,17 @@ func (w *Worker) logger() *slog.Logger {
 	return cmp.Or(w.Logger, slog.Default())
 }
 
-// handle runs the handler with the timeout.
+// handle runs the handler, or returns the reason why the handler must not run.
 func (w *Worker) handle(ctx context.Context, job *Job) error {
+	if w.Tries > 0 && job.attempts > w.Tries {
+		return ErrMaxAttempts
+	}
 	if job.dataErr != nil {
 		return job.dataErr
 	}
-	if w.Timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, w.Timeout)
-		defer cancel()
-	}
-	err := guard(func() error { return w.handlers[job.handler].Handle(ctx, job, job.data) })
-	if err != nil && ctx.Err() != nil {
-		return fmt.Errorf("%w: %w", ErrTimeout, err)
-	}
-	return err
+	return w.call(ctx, func(ctx context.Context) error {
+		return w.handlers[job.handler].Handle(ctx, job, job.data)
+	})
 }
 
 // settle tells SQS what to do with a message after the handler returned err.
@@ -260,12 +255,12 @@ func (w *Worker) backoff(attempt int) time.Duration {
 func (w *Worker) fail(ctx context.Context, job *Job, cause error) error {
 	var failedErr error
 	if handler, ok := w.handlers[job.handler].(FailedHandler); ok {
-		failedErr = guard(func() error {
+		failedErr = w.call(ctx, func(ctx context.Context) error {
 			handler.Failed(ctx, job, job.data, cause)
 			return nil
 		})
 	}
-	err := guard(func() error {
+	err := w.call(ctx, func(ctx context.Context) error {
 		return w.OnFailed(ctx, FailedJob{
 			UUID:         job.ID(),
 			Connection:   w.queue.cfg.Connection,
@@ -291,12 +286,21 @@ func sleep(ctx context.Context, d time.Duration) {
 	}
 }
 
-// guard makes an error from a panic, so one message cannot stop the worker.
-func guard(call func() error) (err error) {
+// call runs a function of the user with the timeout. It makes an error from a
+// panic, so one message cannot stop the worker.
+func (w *Worker) call(ctx context.Context, function func(context.Context) error) (err error) {
+	if w.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, w.Timeout)
+		defer cancel()
+	}
 	defer func() {
 		if value := recover(); value != nil {
 			err = fmt.Errorf("plainsqs: panic: %v\n%s", value, debug.Stack())
 		}
+		if err != nil && ctx.Err() != nil {
+			err = fmt.Errorf("%w: %w", ErrTimeout, err)
+		}
 	}()
-	return call()
+	return function(ctx)
 }

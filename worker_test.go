@@ -24,7 +24,10 @@ func newTestWorker(t *testing.T, client SQSAPI, handler Handler) (*Worker, *[]Fa
 	worker := NewWorker(newTestQueue(t, client))
 	worker.Register(`App\Jobs\HandlerJob`, handler)
 	worker.Logger = slog.New(slog.DiscardHandler)
-	worker.OnFailed = func(_ context.Context, job FailedJob) error {
+	worker.OnFailed = func(ctx context.Context, job FailedJob) error {
+		if err := ctx.Err(); err != nil {
+			return err // a database refuses a context that ended
+		}
 		*failed = append(*failed, job)
 		return nil
 	}
@@ -249,22 +252,24 @@ func TestProcessNextFailedJob(t *testing.T) {
 
 // failingHandler has the optional method Failed.
 type failingHandler struct {
-	failed func(data json.RawMessage, err error)
+	failed func(ctx context.Context, data json.RawMessage, err error)
 }
 
 func (h failingHandler) Handle(context.Context, *Job, json.RawMessage) error {
 	return errors.New("boom")
 }
 
-func (h failingHandler) Failed(_ context.Context, _ *Job, data json.RawMessage, err error) {
-	h.failed(data, err)
+func (h failingHandler) Failed(ctx context.Context, _ *Job, data json.RawMessage, err error) {
+	if h.failed != nil {
+		h.failed(ctx, data, err)
+	}
 }
 
 func TestFailedHandler(t *testing.T) {
 	client := &fakeSQS{}
 	client.send(t, "updates", `{"a":1}`)
 	calls := 0
-	worker, failed := newTestWorker(t, client, failingHandler{func(data json.RawMessage, err error) {
+	worker, failed := newTestWorker(t, client, failingHandler{func(_ context.Context, data json.RawMessage, err error) {
 		calls++
 		if string(data) != `{"a":1}` || err.Error() != "boom" {
 			t.Errorf("Failed got the data %s and the error %v", data, err)
@@ -280,7 +285,7 @@ func TestFailedHandler(t *testing.T) {
 func TestFailedHandlerPanic(t *testing.T) {
 	client := &fakeSQS{}
 	client.send(t, "updates", `{}`)
-	worker, failed := newTestWorker(t, client, failingHandler{func(json.RawMessage, error) { panic("oops") }})
+	worker, failed := newTestWorker(t, client, failingHandler{func(context.Context, json.RawMessage, error) { panic("oops") }})
 	processNext(t, worker)
 
 	if len(*failed) != 1 || len(client.messages) != 0 {
@@ -297,7 +302,7 @@ func TestOnFailedError(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			client := &fakeSQS{}
 			client.send(t, "updates", `{}`)
-			worker, _ := newTestWorker(t, client, failingHandler{func(json.RawMessage, error) {}})
+			worker, _ := newTestWorker(t, client, failingHandler{})
 			worker.OnFailed = onFailed
 			processNext(t, worker)
 
@@ -306,6 +311,30 @@ func TestOnFailedError(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A database that does not answer must not stop the worker.
+func TestFailureTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &fakeSQS{}
+		client.send(t, "updates", `{}`)
+		worker, _ := newTestWorker(t, client, failingHandler{func(ctx context.Context, _ json.RawMessage, _ error) {
+			<-ctx.Done()
+		}})
+		worker.OnFailed = func(ctx context.Context, _ FailedJob) error {
+			<-ctx.Done()
+			return nil
+		}
+		start := time.Now()
+		processNext(t, worker)
+
+		if got := time.Since(start); got != 2*time.Minute {
+			t.Errorf("Failed and OnFailed ended after %v, want 1m for each", got)
+		}
+		if len(client.messages) != 0 {
+			t.Error("the message is still in the queue")
+		}
+	})
 }
 
 func TestReleaseErrorKeepsTheMessage(t *testing.T) {
@@ -623,7 +652,7 @@ func TestWorkerSetupErrors(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				client := &fakeSQS{}
 				client.send(t, "updates", `{}`)
-				worker, _ := newTestWorker(t, client, failingHandler{func(json.RawMessage, error) {}})
+				worker, _ := newTestWorker(t, client, failingHandler{})
 				change(worker)
 				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 				defer cancel()
