@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 )
 
@@ -112,6 +113,19 @@ func TestConnectCredentials(t *testing.T) {
 				t.Errorf("got the token %q, want %q", got, test.token)
 			}
 		})
+	}
+}
+
+// The worker does not stop a call that is in progress. Without this timeout, one
+// lost connection can stop the worker forever.
+func TestConnectTimeout(t *testing.T) {
+	queue, err := Connect(t.Context(), Config{Region: "eu-west-1", DefaultHandler: "HandlerJob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := queue.client.(*sqs.Client).Options().HTTPClient.(*awshttp.BuildableClient)
+	if got := client.GetTimeout(); got != time.Minute {
+		t.Errorf("got the HTTP timeout %v, want 1m", got)
 	}
 }
 

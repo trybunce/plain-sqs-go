@@ -17,6 +17,31 @@ func TestNewQueueNeedsDefaultHandler(t *testing.T) {
 	}
 }
 
+func TestNewQueueConnection(t *testing.T) {
+	for connection, want := range map[string]string{"": "sqs-plain", "sqs-other": "sqs-other"} {
+		queue, err := NewQueue(&fakeSQS{}, Config{Connection: connection, DefaultHandler: "HandlerJob"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := queue.cfg.Connection; got != want {
+			t.Errorf("connection %q: got %q, want %q", connection, got, want)
+		}
+	}
+}
+
+// A Queue is safe for concurrent use, so it must not share the map.
+func TestNewQueueCopiesHandlers(t *testing.T) {
+	handlers := map[string]string{"music": "MusicJob"}
+	queue, err := NewQueue(&fakeSQS{}, Config{Handlers: handlers, DefaultHandler: "HandlerJob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handlers["music"] = "OtherJob"
+	if got := queue.cfg.handlerName(testPrefix + "/music"); got != "MusicJob" {
+		t.Errorf("got the handler %s, want MusicJob", got)
+	}
+}
+
 func TestDispatchBody(t *testing.T) {
 	song := map[string]any{"music": "M.I.A. - Bad girls", "time": 1462511642}
 	jobAndData := map[string]any{"job": "x", "data": 5}
