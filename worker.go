@@ -1,6 +1,7 @@
 package plainsqs
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -82,6 +83,10 @@ type Worker struct {
 	// delivers the message again while the handler runs.
 	Timeout time.Duration
 
+	// Sleep is the wait time of Run when all queues are empty. After a receive
+	// error, Run waits 1 second more.
+	Sleep time.Duration
+
 	// OnFailed keeps a failed message, for example in the table failed_jobs. It is
 	// necessary, because the worker then deletes the message from SQS. If OnFailed
 	// returns an error, the message stays in SQS.
@@ -98,12 +103,14 @@ type Worker struct {
 }
 
 // NewWorker returns a worker with the defaults of queue:work in Laravel: the
-// default queue, 1 try, no backoff and a timeout of 60 seconds.
+// default queue, 1 try, no backoff, a timeout of 60 seconds and a sleep of 3
+// seconds.
 func NewWorker(queue *Queue) *Worker {
 	return &Worker{
 		Queues:   []string{queue.cfg.Queue},
 		Tries:    1,
 		Timeout:  60 * time.Second,
+		Sleep:    3 * time.Second,
 		queue:    queue,
 		handlers: map[string]Handler{},
 	}
@@ -112,6 +119,29 @@ func NewWorker(queue *Queue) *Worker {
 // Register sets the handler for a handler name in Config.
 func (w *Worker) Register(handlerName string, handler Handler) {
 	w.handlers[handlerName] = handler
+}
+
+// Run handles messages until ctx ends, as queue:work does. It then completes the
+// message in progress and returns nil. It returns an error only for a mistake in
+// the setup. A receive error goes to Logger, and Run tries again.
+//
+// To handle more messages at the same time, call Run in more goroutines. The
+// handlers and OnFailed must then be safe for concurrent use.
+func (w *Worker) Run(ctx context.Context) error {
+	if err := w.validate(); err != nil {
+		return err
+	}
+	for ctx.Err() == nil {
+		found, err := w.next(ctx)
+		if err != nil {
+			w.logger().ErrorContext(ctx, "plainsqs: receive error", "error", err)
+			sleep(ctx, time.Second)
+		}
+		if !found {
+			sleep(ctx, w.Sleep)
+		}
+	}
+	return nil
 }
 
 // ProcessNext handles one message, as queue:work --once does. found is false if
@@ -172,14 +202,14 @@ func (w *Worker) process(ctx context.Context, job *Job) {
 		err = w.handle(ctx, job)
 	}
 	if err = errors.Join(err, w.settle(ctx, job, err)); err != nil {
-		logger := w.Logger
-		if logger == nil {
-			logger = slog.Default()
-		}
-		logger.ErrorContext(ctx, "plainsqs: message error",
+		w.logger().ErrorContext(ctx, "plainsqs: message error",
 			"message_id", job.ID(), "queue", job.queueURL, "attempt", job.attempts,
 			"released", job.released, "deleted", job.deleted, "error", err)
 	}
+}
+
+func (w *Worker) logger() *slog.Logger {
+	return cmp.Or(w.Logger, slog.Default())
 }
 
 // handle runs the handler with the timeout.
@@ -251,6 +281,14 @@ func (w *Worker) fail(ctx context.Context, job *Job, cause error) error {
 		return errors.Join(failedErr, fmt.Errorf("plainsqs: OnFailed: %w", err))
 	}
 	return errors.Join(failedErr, job.Delete(ctx))
+}
+
+// sleep waits for d, or until ctx ends.
+func sleep(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
 }
 
 // guard makes an error from a panic, so one message cannot stop the worker.

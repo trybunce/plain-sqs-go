@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -420,6 +422,168 @@ func TestProcessNextReceiveError(t *testing.T) {
 	}
 }
 
+// runFor runs the worker on the fake clock of synctest and then ends ctx.
+func runFor(t *testing.T, worker *Worker, d time.Duration) {
+	t.Helper()
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(t.Context(), d)
+	defer cancel()
+	if err := worker.Run(ctx); err != nil {
+		t.Errorf("got the error %v, want nil", err)
+	}
+	if got := time.Since(start); got != d {
+		t.Errorf("Run returned after %v, want %v", got, d)
+	}
+}
+
+func TestRunPollTimes(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"empty queue", nil, "[0s 3s 6s 9s]"},
+		{"receive error", errors.New("broken"), "[0s 4s 8s]"}, // 1 s more, as in PHP
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				var polls []time.Duration
+				client := &fakeSQS{errs: map[string]error{"ReceiveMessage": test.err}}
+				worker, _ := newTestWorker(t, slowSQS{client, func() {
+					polls = append(polls, time.Since(start))
+				}}, failingHandler{})
+				var log bytes.Buffer
+				worker.Logger = slog.New(slog.NewTextHandler(&log, nil))
+				runFor(t, worker, 10*time.Second)
+
+				if got := fmt.Sprint(polls); got != test.want {
+					t.Errorf("got the polls %s, want %s", got, test.want)
+				}
+				if got := strings.Count(log.String(), "broken"); test.err != nil && got != len(polls) {
+					t.Errorf("the log has %d errors, want %d", got, len(polls))
+				}
+			})
+		})
+	}
+}
+
+// runTimes runs a worker with one message and returns the times when the handler
+// starts.
+func runTimes(t *testing.T, handler HandlerFunc, change func(*Worker)) (times string, failed []FailedJob) {
+	t.Helper()
+	start := time.Now()
+	var starts []time.Duration
+	client := &fakeSQS{}
+	client.send(t, "updates", `{}`)
+	worker, jobs := newTestWorker(t, client, HandlerFunc(func(ctx context.Context, job *Job, data json.RawMessage) error {
+		starts = append(starts, time.Since(start))
+		return handler(ctx, job, data)
+	}))
+	worker.Sleep = time.Second
+	change(worker)
+	runFor(t, worker, 10*time.Minute)
+
+	if len(client.messages) != 0 {
+		t.Error("the message is still in the queue")
+	}
+	return fmt.Sprint(starts), *jobs
+}
+
+func TestRunBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		returnError := func(context.Context, *Job, json.RawMessage) error { return errors.New("boom") }
+		times, failed := runTimes(t, returnError, func(w *Worker) {
+			w.Tries = 4
+			w.Backoff = []time.Duration{10 * time.Second, time.Minute}
+		})
+		if want := "[0s 10s 1m10s 2m10s]"; times != want {
+			t.Errorf("the handler ran at %s, want %s", times, want)
+		}
+		if len(failed) != 1 || failed[0].Exception.Error() != "boom" {
+			t.Errorf("OnFailed got %v, want boom one time", failed)
+		}
+	})
+}
+
+// Each delivery is an attempt, so a handler that releases needs more than 1 try.
+func TestRunRelease(t *testing.T) {
+	releaseOnce := func(ctx context.Context, job *Job, _ json.RawMessage) error {
+		if job.Attempts() > 1 {
+			return nil
+		}
+		return job.Release(ctx, 5*time.Second)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		times, failed := runTimes(t, releaseOnce, func(w *Worker) { w.Tries = 2 })
+		if want := "[0s 5s]"; times != want || len(failed) != 0 {
+			t.Errorf("2 tries: the handler ran at %s and OnFailed got %v, want %s and no job", times, failed, want)
+		}
+
+		times, failed = runTimes(t, releaseOnce, func(w *Worker) { w.Tries = 1 })
+		if want := "[0s]"; times != want || len(failed) != 1 || !errors.Is(failed[0].Exception, ErrMaxAttempts) {
+			t.Errorf("1 try: the handler ran at %s and OnFailed got %v, want %s and ErrMaxAttempts", times, failed, want)
+		}
+	})
+}
+
+func TestRunCompletesTheMessage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &fakeSQS{}
+		client.send(t, "updates", `1`)
+		client.send(t, "updates", `2`)
+		ctx, cancel := context.WithCancel(t.Context())
+		worker, _ := newTestWorker(t, client, HandlerFunc(func(context.Context, *Job, json.RawMessage) error {
+			cancel() // the process gets SIGTERM
+			time.Sleep(10 * time.Second)
+			return nil
+		}))
+		if err := worker.Run(ctx); err != nil {
+			t.Errorf("got the error %v, want nil", err)
+		}
+		if len(client.messages) != 1 || client.messages[0].receives != 0 {
+			t.Errorf("got %d messages, want only the message that no handler saw", len(client.messages))
+		}
+	})
+}
+
+func TestRunConcurrent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const messages, workers = 20, 4
+		client := &fakeSQS{}
+		for range messages {
+			client.send(t, "updates", `{}`)
+		}
+		var mu sync.Mutex
+		handled := map[string]time.Duration{}
+		start := time.Now()
+		worker, _ := newTestWorker(t, client, HandlerFunc(func(_ context.Context, job *Job, _ json.RawMessage) error {
+			time.Sleep(time.Second)
+			mu.Lock()
+			defer mu.Unlock()
+			if _, ok := handled[job.ID()]; ok {
+				t.Errorf("the handler got the message %s two times", job.ID())
+			}
+			handled[job.ID()] = time.Since(start)
+			return nil
+		}))
+		var group sync.WaitGroup
+		for range workers {
+			group.Go(func() { runFor(t, worker, time.Minute) })
+		}
+		group.Wait()
+
+		if len(handled) != messages {
+			t.Errorf("got %d messages, want %d", len(handled), messages)
+		}
+		for id, end := range handled {
+			if end > messages/workers*time.Second {
+				t.Errorf("the message %s was complete after %v: the workers do not run at the same time", id, end)
+			}
+		}
+	})
+}
+
 // A worker with one of these mistakes loses messages or does nothing, so it
 // must not start.
 func TestWorkerSetupErrors(t *testing.T) {
@@ -431,17 +595,24 @@ func TestWorkerSetupErrors(t *testing.T) {
 		"queue without a URL":    func(w *Worker) { w.queue.cfg.Prefix = "" },
 	} {
 		t.Run(name, func(t *testing.T) {
-			client := &fakeSQS{}
-			client.send(t, "updates", `{}`)
-			worker, _ := newTestWorker(t, client, failingHandler{func(json.RawMessage, error) {}})
-			change(worker)
+			synctest.Test(t, func(t *testing.T) {
+				client := &fakeSQS{}
+				client.send(t, "updates", `{}`)
+				worker, _ := newTestWorker(t, client, failingHandler{func(json.RawMessage, error) {}})
+				change(worker)
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
 
-			if _, err := worker.ProcessNext(t.Context()); err == nil {
-				t.Error("got no error")
-			}
-			if len(client.received) != 0 {
-				t.Error("the worker received a message")
-			}
+				if _, err := worker.ProcessNext(ctx); err == nil {
+					t.Error("ProcessNext returned no error")
+				}
+				if err := worker.Run(ctx); err == nil {
+					t.Error("Run returned no error")
+				}
+				if len(client.received) != 0 {
+					t.Error("the worker received a message")
+				}
+			})
 		})
 	}
 }
