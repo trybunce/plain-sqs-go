@@ -89,7 +89,7 @@ func TestProcessNextResult(t *testing.T) {
 		{"error at the last try", 1, returnError, deleted, "boom"},
 
 		{"panic", 3, panics, backoff, ""},
-		{"panic at the last try", 1, panics, deleted, "panic: boom"},
+		{"panic at the last try", 1, panics, deleted, "panic: boom\ngoroutine "}, // with the stack
 
 		{"release", 3, releaseAndReturn(nil), release, ""},
 		{"release at the last try", 1, releaseAndReturn(nil), release, ""},
@@ -291,10 +291,15 @@ func TestFailedHandlerPanic(t *testing.T) {
 	client := &fakeSQS{}
 	client.send(t, "updates", `{}`)
 	worker, failed := newTestWorker(t, client, failingHandler{func(context.Context, json.RawMessage, error) { panic("oops") }})
+	var log bytes.Buffer
+	worker.Logger = slog.New(slog.NewTextHandler(&log, nil))
 	processNext(t, worker)
 
 	if len(*failed) != 1 || len(client.messages) != 0 {
 		t.Errorf("got %d failed jobs and %d messages, want 1 and 0", len(*failed), len(client.messages))
+	}
+	if !strings.Contains(log.String(), "oops") {
+		t.Errorf("the log does not have the panic: %s", log.String())
 	}
 }
 
@@ -371,6 +376,28 @@ func TestDeleteErrorDeletesAgain(t *testing.T) {
 
 	if len(client.messages) != 0 {
 		t.Error("SQS delivers the message again")
+	}
+}
+
+// Tracing libraries keep their data in the context.
+func TestHandlerGetsContextValues(t *testing.T) {
+	type key struct{}
+	client := &fakeSQS{}
+	client.send(t, "updates", `{}`)
+	worker, _ := newTestWorker(t, client, HandlerFunc(func(ctx context.Context, _ *Job, _ json.RawMessage) error {
+		if got := ctx.Value(key{}); got != "trace-1" {
+			t.Errorf("got the value %v, want trace-1", got)
+		}
+		return nil
+	}))
+	if _, err := worker.ProcessNext(context.WithValue(t.Context(), key{}, "trace-1")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDefaultLogger(t *testing.T) {
+	if got := NewWorker(newTestQueue(t, &fakeSQS{})).logger(); got != slog.Default() {
+		t.Errorf("got the logger %v, want slog.Default()", got)
 	}
 }
 
