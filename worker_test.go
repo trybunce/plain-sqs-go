@@ -369,6 +369,44 @@ func TestDeleteErrorDeletesAgain(t *testing.T) {
 	}
 }
 
+// The log is the only place that shows these errors.
+func TestLogHasEachError(t *testing.T) {
+	boom := errors.New("boom")
+	for _, test := range []struct {
+		name    string
+		handler HandlerFunc
+		broken  string // the call that returns an error
+		want    []string
+	}{
+		{"handler before the last try", func(context.Context, *Job, json.RawMessage) error { return boom },
+			"", []string{"boom"}},
+		{"handler and release", func(context.Context, *Job, json.RawMessage) error { return boom },
+			"ChangeMessageVisibility", []string{"boom", "broken ChangeMessageVisibility"}},
+		{"delete after a success", func(context.Context, *Job, json.RawMessage) error { return nil },
+			"DeleteMessage", []string{"broken DeleteMessage"}},
+		{"Fail and OnFailed", func(_ context.Context, job *Job, _ json.RawMessage) error { job.Fail(boom); return nil },
+			"OnFailed", []string{"boom", "broken OnFailed"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			broken := map[string]error{test.broken: errors.New("broken " + test.broken)}
+			client := &fakeSQS{errs: broken}
+			client.send(t, "updates", `{}`)
+			worker, _ := newTestWorker(t, client, test.handler)
+			worker.Tries = 2
+			worker.OnFailed = func(context.Context, FailedJob) error { return broken["OnFailed"] }
+			var log bytes.Buffer
+			worker.Logger = slog.New(slog.NewTextHandler(&log, nil))
+			processNext(t, worker)
+
+			for _, want := range test.want {
+				if !strings.Contains(log.String(), want) {
+					t.Errorf("the log does not have %q: %s", want, log.String())
+				}
+			}
+		})
+	}
+}
+
 func TestLogHasNoMessageBody(t *testing.T) {
 	client := &fakeSQS{errs: map[string]error{"DeleteMessage": errors.New("no network")}}
 	client.send(t, "updates", `{"card":"4242"}`)

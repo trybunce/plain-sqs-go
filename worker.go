@@ -202,7 +202,7 @@ func (w *Worker) next(ctx context.Context) (found bool, err error) {
 
 func (w *Worker) process(ctx context.Context, job *Job) {
 	err := w.handle(ctx, job)
-	if err = errors.Join(err, w.settle(ctx, job, err)); err != nil {
+	if err = errors.Join(err, job.failErr, w.settle(ctx, job, err)); err != nil {
 		w.logger().ErrorContext(ctx, "plainsqs: message error",
 			"message_id", job.ID(), "queue", job.queueURL, "attempt", job.attempts,
 			"released", job.released, "deleted", job.deleted, "error", err)
