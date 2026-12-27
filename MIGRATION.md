@@ -66,7 +66,7 @@ This package is a port of [dusterio/laravel-plain-sqs](https://github.com/duster
 | | PHP | Go | What you must do |
 |---|---|---|---|
 | 1 | If a handler calls `release()` and returns, the package deletes the message ([#64](https://github.com/dusterio/laravel-plain-sqs/issues/64)). | The message stays in the queue and comes back after the delay. | Find the handlers that call `release()`. Set `Tries` to 2 or more for them. |
-| 2 | The worker deletes a failed message before it writes to `failed_jobs`. | The worker deletes the message only after `OnFailed` returns nil. | Write `OnFailed`. It must accept a row that is already there. |
+| 2 | The worker deletes a failed message, calls `failed()`, and then writes to `failed_jobs`. | The worker calls `OnFailed`, `Failed`, and then deletes the message. If `OnFailed` returns an error, the message comes back after the visibility timeout. | Write `OnFailed`. It must accept a row that is already there. |
 | 3 | The handler gets `null` for a message that is not valid JSON ([#18](https://github.com/dusterio/laravel-plain-sqs/issues/18)). `pushRaw` changes text that is not valid JSON to `null`. | The try fails with `ErrInvalidBody`, and the handler does not run. `PushRaw` returns an error. | Save `FailedJob.OriginalBody` if you need the text. |
 | 4 | At the timeout, the worker process stops. | At the timeout, the context of the handler ends. | Use `ctx` in all calls of the handler. |
 | 5 | Each message fails if the handler class does not exist. | `Run` returns an error at the start. | Register a handler for each queue of the worker. |

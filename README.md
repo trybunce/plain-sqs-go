@@ -95,7 +95,7 @@ Use `ctx` in all calls of the handler. It ends at `Timeout`, and the worker cann
 | calls `job.Fail` | fail | fail |
 | returns an error after `Timeout` | keep; SQS delivers the message after the visibility timeout | fail |
 
-*Fail* means that the worker calls the optional method `Failed` of the handler, then calls `OnFailed`, and then deletes the message. If `OnFailed` returns an error, the message stays in SQS.
+*Fail* means that the worker calls `OnFailed`, then the optional method `Failed` of the handler, and then deletes the message. If `OnFailed` returns an error, the message stays in SQS, and the worker tries again after the visibility timeout.
 
 Each delivery is one try, also after `job.Release`. The default is 1 try, as in Laravel. If a handler calls `job.Release`, set `Tries` to 2 or more. If it is 1, the next delivery goes to `OnFailed`, and the handler does not get it.
 

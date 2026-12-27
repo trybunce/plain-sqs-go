@@ -42,7 +42,9 @@ func (f HandlerFunc) Handle(ctx context.Context, job *Job, data json.RawMessage)
 }
 
 // FailedHandler is an optional interface of a Handler. The worker calls Failed
-// before OnFailed. The data is nil if the message body is not valid.
+// after OnFailed, and only if OnFailed returns nil. If the worker cannot delete
+// the message, it calls Failed again. The data is nil if the message body is not
+// valid.
 type FailedHandler interface {
 	Failed(ctx context.Context, job *Job, data json.RawMessage, err error)
 }
@@ -251,15 +253,8 @@ func (w *Worker) backoff(attempt int) time.Duration {
 	return w.Backoff[min(max(attempt, 1), len(w.Backoff))-1]
 }
 
-// fail gives the message to Failed and OnFailed, and then deletes it.
+// fail gives the message to OnFailed and Failed, and then deletes it.
 func (w *Worker) fail(ctx context.Context, job *Job, cause error) error {
-	var failedErr error
-	if handler, ok := w.handlers[job.handler].(FailedHandler); ok {
-		failedErr = w.call(ctx, func(ctx context.Context) error {
-			handler.Failed(ctx, job, job.data, cause)
-			return nil
-		})
-	}
 	err := w.call(ctx, func(ctx context.Context) error {
 		return w.OnFailed(ctx, FailedJob{
 			UUID:         job.ID(),
@@ -273,9 +268,15 @@ func (w *Worker) fail(ctx context.Context, job *Job, cause error) error {
 	})
 	if err != nil {
 		// Do not delete the message, because SQS has the only copy.
-		return errors.Join(failedErr, fmt.Errorf("plainsqs: OnFailed: %w", err))
+		return fmt.Errorf("plainsqs: OnFailed: %w", err)
 	}
-	return errors.Join(failedErr, job.Delete(ctx))
+	if handler, ok := w.handlers[job.handler].(FailedHandler); ok {
+		err = w.call(ctx, func(ctx context.Context) error {
+			handler.Failed(ctx, job, job.data, cause)
+			return nil
+		})
+	}
+	return errors.Join(err, job.Delete(ctx))
 }
 
 // sleep waits for d, or until ctx ends.

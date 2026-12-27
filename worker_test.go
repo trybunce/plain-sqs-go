@@ -293,7 +293,8 @@ func TestFailedHandlerPanic(t *testing.T) {
 	}
 }
 
-// If OnFailed does not keep the message, SQS has the only copy.
+// If OnFailed does not keep the message, SQS has the only copy. SQS delivers it
+// again until OnFailed succeeds, and Failed must not send a mail each time.
 func TestOnFailedError(t *testing.T) {
 	for name, onFailed := range map[string]func(context.Context, FailedJob) error{
 		"error": func(context.Context, FailedJob) error { return errors.New("no database") },
@@ -302,7 +303,9 @@ func TestOnFailedError(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			client := &fakeSQS{}
 			client.send(t, "updates", `{}`)
-			worker, _ := newTestWorker(t, client, failingHandler{})
+			worker, _ := newTestWorker(t, client, failingHandler{func(context.Context, json.RawMessage, error) {
+				t.Error("Failed ran, but OnFailed did not keep the message")
+			}})
 			worker.OnFailed = onFailed
 			processNext(t, worker)
 
