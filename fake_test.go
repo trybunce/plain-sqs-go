@@ -108,6 +108,41 @@ func (f *fakeSQS) ChangeMessageVisibility(ctx context.Context, in *sqs.ChangeMes
 	return &sqs.ChangeMessageVisibilityOutput{}, nil
 }
 
+func (f *fakeSQS) GetQueueAttributes(ctx context.Context, in *sqs.GetQueueAttributesInput, _ ...func(*sqs.Options)) (*sqs.GetQueueAttributesOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := cmp.Or(ctx.Err(), f.errs["GetQueueAttributes"]); err != nil {
+		return nil, err
+	}
+	counts := map[types.QueueAttributeName]int{}
+	for _, m := range f.messages {
+		switch {
+		case m.url != *in.QueueUrl:
+		case !m.visibleAt.After(time.Now()):
+			counts[types.QueueAttributeNameApproximateNumberOfMessages]++
+		case m.receives == 0:
+			counts[types.QueueAttributeNameApproximateNumberOfMessagesDelayed]++
+		default:
+			counts[types.QueueAttributeNameApproximateNumberOfMessagesNotVisible]++
+		}
+	}
+	attributes := map[string]string{}
+	for _, name := range in.AttributeNames {
+		attributes[string(name)] = strconv.Itoa(counts[name])
+	}
+	return &sqs.GetQueueAttributesOutput{Attributes: attributes}, nil
+}
+
+func (f *fakeSQS) PurgeQueue(ctx context.Context, in *sqs.PurgeQueueInput, _ ...func(*sqs.Options)) (*sqs.PurgeQueueOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := cmp.Or(ctx.Err(), f.errs["PurgeQueue"]); err != nil {
+		return nil, err
+	}
+	f.messages = slices.DeleteFunc(f.messages, func(m *fakeMessage) bool { return m.url == *in.QueueUrl })
+	return &sqs.PurgeQueueOutput{}, nil
+}
+
 func (f *fakeSQS) find(url, receipt string) (int, error) {
 	i := slices.IndexFunc(f.messages, func(m *fakeMessage) bool {
 		return m.url == url && m.receipt() == receipt

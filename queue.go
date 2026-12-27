@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +27,8 @@ type SQSAPI interface {
 	ReceiveMessage(context.Context, *sqs.ReceiveMessageInput, ...func(*sqs.Options)) (*sqs.ReceiveMessageOutput, error)
 	DeleteMessage(context.Context, *sqs.DeleteMessageInput, ...func(*sqs.Options)) (*sqs.DeleteMessageOutput, error)
 	ChangeMessageVisibility(context.Context, *sqs.ChangeMessageVisibilityInput, ...func(*sqs.Options)) (*sqs.ChangeMessageVisibilityOutput, error)
+	GetQueueAttributes(context.Context, *sqs.GetQueueAttributesInput, ...func(*sqs.Options)) (*sqs.GetQueueAttributesOutput, error)
+	PurgeQueue(context.Context, *sqs.PurgeQueueInput, ...func(*sqs.Options)) (*sqs.PurgeQueueOutput, error)
 }
 
 // Queue is a connection to SQS. It is safe for concurrent use.
@@ -150,6 +153,50 @@ func (q *Queue) Pop(ctx context.Context, queue string) (*Job, error) {
 		return nil, nil
 	}
 	return newJob(q.client, url, q.cfg.handlerName(url), output.Messages[0])
+}
+
+// Size returns the approximate number of messages in a queue. It includes the
+// messages that have a delay and the messages that a worker has now.
+func (q *Queue) Size(ctx context.Context, queue string) (int, error) {
+	url, err := q.cfg.queueURL(queue)
+	if err != nil {
+		return 0, err
+	}
+	names := []types.QueueAttributeName{
+		types.QueueAttributeNameApproximateNumberOfMessages,
+		types.QueueAttributeNameApproximateNumberOfMessagesDelayed,
+		types.QueueAttributeNameApproximateNumberOfMessagesNotVisible,
+	}
+	output, err := q.client.GetQueueAttributes(ctx, &sqs.GetQueueAttributesInput{QueueUrl: &url, AttributeNames: names})
+	if err != nil {
+		return 0, fmt.Errorf("plainsqs: get size of %s: %w", url, err)
+	}
+	size := 0
+	for _, name := range names {
+		count, err := strconv.Atoi(output.Attributes[string(name)])
+		if err != nil {
+			return 0, fmt.Errorf("plainsqs: get size of %s: %s: %w", url, name, err)
+		}
+		size += count
+	}
+	return size, nil
+}
+
+// Clear deletes all messages in a queue. It returns the size before the delete.
+// SQS permits this only one time in 60 seconds.
+func (q *Queue) Clear(ctx context.Context, queue string) (int, error) {
+	size, err := q.Size(ctx, queue)
+	if err != nil {
+		return 0, err
+	}
+	url, err := q.cfg.queueURL(queue)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := q.client.PurgeQueue(ctx, &sqs.PurgeQueueInput{QueueUrl: &url}); err != nil {
+		return 0, fmt.Errorf("plainsqs: clear %s: %w", url, err)
+	}
+	return size, nil
 }
 
 // seconds rounds up, so SQS never waits less than the given time.

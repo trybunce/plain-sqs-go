@@ -159,6 +159,55 @@ func TestPushRawInvalidJSON(t *testing.T) {
 	}
 }
 
+// newFilledQueue returns the queue "updates" with one message that is ready, one
+// that has a delay, and one that a worker has now. The queue "music" has one.
+func newFilledQueue(t *testing.T, client *fakeSQS) *Queue {
+	t.Helper()
+	queue := newTestQueue(t, client)
+	client.send(t, "updates", `{}`)
+	pop(t, queue, "updates")
+	client.send(t, "updates", `{}`)
+	if _, err := queue.Dispatch(t.Context(), DispatcherJob{Delay: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	client.send(t, "music", `{}`)
+	return queue
+}
+
+func TestSize(t *testing.T) {
+	queue := newFilledQueue(t, &fakeSQS{})
+	for name, want := range map[string]int{"": 3, "music": 1, "empty": 0} {
+		if got, err := queue.Size(t.Context(), name); err != nil || got != want {
+			t.Errorf("queue %q: got %d and error %v, want %d", name, got, err, want)
+		}
+	}
+}
+
+func TestClear(t *testing.T) {
+	client := &fakeSQS{}
+	queue := newFilledQueue(t, client)
+
+	if got, err := queue.Clear(t.Context(), ""); err != nil || got != 3 {
+		t.Errorf("got %d and error %v, want 3", got, err)
+	}
+	if len(client.messages) != 1 || client.messages[0].url != testPrefix+"/music" {
+		t.Errorf("got %d messages, want only the message in music", len(client.messages))
+	}
+}
+
+func TestSizeAndClearErrors(t *testing.T) {
+	broken := errors.New("broken")
+	for _, operation := range []string{"GetQueueAttributes", "PurgeQueue"} {
+		client := &fakeSQS{errs: map[string]error{operation: broken}}
+		if _, err := newFilledQueue(t, client).Clear(t.Context(), ""); !errors.Is(err, broken) {
+			t.Errorf("%s: got %v, want the SQS error", operation, err)
+		}
+		if len(client.messages) != 4 {
+			t.Errorf("%s: got %d messages, want 4", operation, len(client.messages))
+		}
+	}
+}
+
 func toJSON(value any) string {
 	text, _ := json.Marshal(value)
 	return string(text)
