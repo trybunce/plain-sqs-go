@@ -93,7 +93,9 @@ type Worker struct {
 
 	// OnFailed keeps a failed message, for example in the table failed_jobs. It is
 	// necessary, because the worker then deletes the message from SQS. If OnFailed
-	// returns an error, the message stays in SQS.
+	// returns an error, the message stays in SQS and comes back after the
+	// visibility timeout. The next Exception can then be ErrMaxAttempts, but Logger
+	// has the first error.
 	//
 	// OnFailed can get the same message again, for example if the delete call
 	// fails. For a table with a unique uuid, ignore a row that is already there.
