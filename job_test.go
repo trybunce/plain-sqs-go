@@ -115,7 +115,7 @@ func TestPopErrors(t *testing.T) {
 		t.Errorf("got %v, want the SQS error", err)
 	}
 
-	// Without the receive count, the worker cannot apply the number of tries.
+	// Without the receive count, nobody can apply a number of tries.
 	client = &fakeSQS{}
 	client.send(t, "updates", `{}`)
 	if job, err := newTestQueue(t, noReceiveCount{client}).Pop(t.Context(), ""); err == nil {
@@ -133,9 +133,6 @@ func TestDelete(t *testing.T) {
 	}
 	if len(client.messages) != 0 {
 		t.Error("the message is still in the queue")
-	}
-	if err := job.Delete(t.Context()); err != nil {
-		t.Errorf("second call: got %v, want nil", err)
 	}
 }
 

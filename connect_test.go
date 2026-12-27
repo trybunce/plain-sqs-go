@@ -116,8 +116,7 @@ func TestConnectCredentials(t *testing.T) {
 	}
 }
 
-// The worker does not stop a call that is in progress. Without this timeout, one
-// lost connection can stop the worker forever.
+// Without this timeout, one lost connection can stop a worker forever.
 func TestConnectTimeout(t *testing.T) {
 	queue, err := Connect(t.Context(), Config{Region: "eu-west-1", DefaultHandler: "HandlerJob"})
 	if err != nil {

@@ -17,18 +17,6 @@ func TestNewQueueNeedsDefaultHandler(t *testing.T) {
 	}
 }
 
-func TestNewQueueConnection(t *testing.T) {
-	for connection, want := range map[string]string{"": "sqs-plain", "sqs-other": "sqs-other"} {
-		queue, err := NewQueue(&fakeSQS{}, Config{Connection: connection, DefaultHandler: "HandlerJob"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := queue.cfg.Connection; got != want {
-			t.Errorf("connection %q: got %q, want %q", connection, got, want)
-		}
-	}
-}
-
 // A Queue is safe for concurrent use, so it must not share the map.
 func TestNewQueueCopiesHandlers(t *testing.T) {
 	handlers := map[string]string{"music": "MusicJob"}

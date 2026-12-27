@@ -38,13 +38,10 @@ type Queue struct {
 }
 
 // NewQueue returns a Queue that uses your SQS client. Give the client an HTTP
-// timeout, because the worker does not stop a call that is in progress.
+// timeout, because a call with no answer does not stop without it.
 func NewQueue(client SQSAPI, cfg Config) (*Queue, error) {
 	if cfg.DefaultHandler == "" {
 		return nil, errors.New("plainsqs: Config.DefaultHandler is empty")
-	}
-	if cfg.Connection == "" {
-		cfg.Connection = "sqs-plain"
 	}
 	cfg.Key, cfg.Secret, cfg.Token = "", "", "" // do not keep secrets that a log could show
 	cfg.Handlers = maps.Clone(cfg.Handlers)

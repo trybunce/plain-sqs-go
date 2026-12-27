@@ -22,11 +22,6 @@ type Job struct {
 	data     json.RawMessage
 	dataErr  error
 	rawBody  []byte
-
-	// The worker reads these values after the handler returns.
-	deleted  bool
-	released bool
-	failErr  error
 }
 
 func newJob(client SQSAPI, queueURL, handler string, message types.Message) (*Job, error) {
@@ -65,11 +60,8 @@ func (j *Job) RawBody() []byte { return j.rawBody }
 // OriginalBody returns the message body as SQS delivered it.
 func (j *Job) OriginalBody() string { return aws.ToString(j.message.Body) }
 
-// Delete removes the message from the queue. A second call has no effect.
+// Delete removes the message from the queue.
 func (j *Job) Delete(ctx context.Context) error {
-	if j.deleted {
-		return nil
-	}
 	_, err := j.client.DeleteMessage(ctx, &sqs.DeleteMessageInput{
 		QueueUrl:      &j.queueURL,
 		ReceiptHandle: j.message.ReceiptHandle,
@@ -77,18 +69,13 @@ func (j *Job) Delete(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("plainsqs: delete message %s: %w", j.ID(), err)
 	}
-	j.deleted = true
 	return nil
 }
 
 // Release makes the message available again after the delay. SQS returns an error
 // if the delay ends more than 12 hours after the delivery. The next delivery is a
-// new attempt, so the handler gets the message again only if Worker.Tries permits
-// it.
+// new attempt.
 func (j *Job) Release(ctx context.Context, delay time.Duration) error {
-	// Set this also if the call fails. The worker must not delete the message,
-	// and SQS delivers it again after the visibility timeout.
-	j.released = true
 	_, err := j.client.ChangeMessageVisibility(ctx, &sqs.ChangeMessageVisibilityInput{
 		QueueUrl:          &j.queueURL,
 		ReceiptHandle:     j.message.ReceiptHandle,
@@ -98,20 +85,4 @@ func (j *Job) Release(ctx context.Context, delay time.Duration) error {
 		return fmt.Errorf("plainsqs: release message %s: %w", j.ID(), err)
 	}
 	return nil
-}
-
-// Fail marks the message as failed. After the handler returns, the worker gives
-// the message to OnFailed and deletes it, also if there are more tries. If err is
-// nil, the error is ErrManuallyFailed.
-//
-// As in PHP, only the first call has an effect, and Fail has no effect after
-// Delete.
-func (j *Job) Fail(err error) {
-	if j.deleted || j.failErr != nil {
-		return
-	}
-	if err == nil {
-		err = ErrManuallyFailed
-	}
-	j.failErr = err
 }
