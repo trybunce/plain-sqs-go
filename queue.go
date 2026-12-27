@@ -17,11 +17,15 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	"github.com/aws/aws-sdk-go-v2/service/sqs/types"
 )
 
 // SQSAPI is the part of *sqs.Client that this package uses.
 type SQSAPI interface {
 	SendMessage(context.Context, *sqs.SendMessageInput, ...func(*sqs.Options)) (*sqs.SendMessageOutput, error)
+	ReceiveMessage(context.Context, *sqs.ReceiveMessageInput, ...func(*sqs.Options)) (*sqs.ReceiveMessageOutput, error)
+	DeleteMessage(context.Context, *sqs.DeleteMessageInput, ...func(*sqs.Options)) (*sqs.DeleteMessageOutput, error)
+	ChangeMessageVisibility(context.Context, *sqs.ChangeMessageVisibilityInput, ...func(*sqs.Options)) (*sqs.ChangeMessageVisibilityOutput, error)
 }
 
 // Queue is a connection to SQS. It is safe for concurrent use.
@@ -122,6 +126,30 @@ func (q *Queue) PushRaw(ctx context.Context, payload []byte, queue string) (mess
 		return "", errors.New("plainsqs: payload is not valid JSON")
 	}
 	return q.Dispatch(ctx, DispatcherJob{Data: json.RawMessage(payload), Plain: true, Queue: queue})
+}
+
+// Pop receives one message. The job is nil if the queue is empty. The queue is a
+// name, a full URL, or "" for the default queue.
+//
+// The attributes of the queue control the wait time and the visibility timeout.
+func (q *Queue) Pop(ctx context.Context, queue string) (*Job, error) {
+	url, err := q.cfg.queueURL(queue)
+	if err != nil {
+		return nil, err
+	}
+	output, err := q.client.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{
+		QueueUrl: &url,
+		MessageSystemAttributeNames: []types.MessageSystemAttributeName{
+			types.MessageSystemAttributeNameApproximateReceiveCount,
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("plainsqs: receive message from %s: %w", url, err)
+	}
+	if len(output.Messages) == 0 {
+		return nil, nil
+	}
+	return newJob(q.client, url, q.cfg.handlerName(url), output.Messages[0])
 }
 
 // seconds rounds up, so SQS never waits less than the given time.
