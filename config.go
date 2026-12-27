@@ -9,6 +9,18 @@ import (
 // Config has the values of the sqs-plain connection in config/queue.php and of
 // config/sqs-plain.php.
 type Config struct {
+	// Key and Secret are static AWS credentials, and Token is an optional session
+	// token. If Key or Secret is empty, Connect uses the default AWS credential
+	// chain. NewQueue ignores these three values, Region and Endpoint.
+	Key, Secret, Token string
+
+	// Region is the AWS region. The default comes from the AWS environment.
+	Region string
+
+	// Endpoint replaces the AWS endpoint, for example for a VPC endpoint. The SDK
+	// does not send requests to the host in Prefix.
+	Endpoint string
+
 	// Prefix is the queue URL without the queue name, for example
 	// https://sqs.eu-west-1.amazonaws.com/123456789012.
 	Prefix string
