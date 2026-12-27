@@ -65,8 +65,11 @@ func (j *Job) RawBody() []byte { return j.rawBody }
 // OriginalBody returns the message body as SQS delivered it.
 func (j *Job) OriginalBody() string { return aws.ToString(j.message.Body) }
 
-// Delete removes the message from the queue.
+// Delete removes the message from the queue. A second call has no effect.
 func (j *Job) Delete(ctx context.Context) error {
+	if j.deleted {
+		return nil
+	}
 	_, err := j.client.DeleteMessage(ctx, &sqs.DeleteMessageInput{
 		QueueUrl:      &j.queueURL,
 		ReceiptHandle: j.message.ReceiptHandle,
@@ -98,8 +101,11 @@ func (j *Job) Release(ctx context.Context, delay time.Duration) error {
 
 // Fail marks the message as failed. After the handler returns, the worker gives
 // the message to OnFailed and does not try it again. If err is nil, the error is
-// ErrManuallyFailed.
+// ErrManuallyFailed. As in PHP, Fail has no effect after Delete.
 func (j *Job) Fail(err error) {
+	if j.deleted {
+		return
+	}
 	if err == nil {
 		err = ErrManuallyFailed
 	}

@@ -233,10 +233,10 @@ func (w *Worker) handle(ctx context.Context, job *Job) error {
 func (w *Worker) settle(ctx context.Context, job *Job, err error) error {
 	lastTry := w.Tries > 0 && job.attempts >= w.Tries
 	switch {
-	case job.deleted:
-		return nil
 	case job.failErr != nil:
 		return w.fail(ctx, job, job.failErr)
+	case job.deleted:
+		return nil
 	case err != nil && lastTry:
 		return w.fail(ctx, job, err)
 	case job.released, errors.Is(err, ErrTimeout):

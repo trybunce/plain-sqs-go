@@ -99,6 +99,14 @@ func TestProcessNextResult(t *testing.T) {
 			job.Fail(boom)
 			return job.Release(ctx, release)
 		}, deleted, "boom"},
+		{"fail and delete", 3, func(ctx context.Context, job *Job, _ json.RawMessage) error {
+			job.Fail(boom)
+			return job.Delete(ctx)
+		}, deleted, "boom"},
+		{"delete and fail", 3, func(ctx context.Context, job *Job, _ json.RawMessage) error {
+			defer job.Fail(boom)
+			return job.Delete(ctx)
+		}, deleted, ""},
 		{"delete and error", 1, func(ctx context.Context, job *Job, _ json.RawMessage) error {
 			return errors.Join(job.Delete(ctx), boom)
 		}, deleted, ""},

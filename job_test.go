@@ -127,11 +127,15 @@ func TestDelete(t *testing.T) {
 	client := &fakeSQS{}
 	client.send(t, "updates", `{}`)
 
-	if err := pop(t, newTestQueue(t, client), "").Delete(t.Context()); err != nil {
+	job := pop(t, newTestQueue(t, client), "")
+	if err := job.Delete(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if len(client.messages) != 0 {
 		t.Error("the message is still in the queue")
+	}
+	if err := job.Delete(t.Context()); err != nil {
+		t.Errorf("second call: got %v, want nil", err)
 	}
 }
 
