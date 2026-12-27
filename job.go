@@ -81,9 +81,10 @@ func (j *Job) Delete(ctx context.Context) error {
 	return nil
 }
 
-// Release makes the message available again after the delay. The maximum delay
-// is 12 hours. The next delivery is a new attempt, so the handler gets the
-// message again only if Worker.Tries permits it.
+// Release makes the message available again after the delay. SQS returns an error
+// if the delay ends more than 12 hours after the delivery. The next delivery is a
+// new attempt, so the handler gets the message again only if Worker.Tries permits
+// it.
 func (j *Job) Release(ctx context.Context, delay time.Duration) error {
 	// Set this also if the call fails. The worker must not delete the message,
 	// and SQS delivers it again after the visibility timeout.

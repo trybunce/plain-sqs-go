@@ -2,7 +2,7 @@
 
 A Go port of the PHP package [dusterio/laravel-plain-sqs](https://github.com/dusterio/laravel-plain-sqs). It sends and receives plain JSON messages with Amazon SQS.
 
-PHP and Go applications can use the same queues at the same time. The messages, the config values and the worker rules are the same. [MIGRATION.md](MIGRATION.md) has the steps to move from PHP and all differences.
+PHP and Go applications can use the same queues at the same time. The messages, the config values and the worker rules are the same. [MIGRATION.md](MIGRATION.md) has the steps to move from PHP and the differences.
 
 ## Install
 
@@ -27,13 +27,17 @@ if err != nil {
 song := map[string]any{"music": "Sail", "time": 259}
 
 // Sends {"job":"App\\Jobs\\HandlerJob","data":{"music":"Sail","time":259}}
-_, err = queue.Dispatch(ctx, plainsqs.DispatcherJob{Data: song})
+if _, err := queue.Dispatch(ctx, plainsqs.DispatcherJob{Data: song}); err != nil {
+	return err
+}
 
 // Sends {"music":"Sail","time":259}
-_, err = queue.Dispatch(ctx, plainsqs.DispatcherJob{Data: song, Plain: true})
+if _, err := queue.Dispatch(ctx, plainsqs.DispatcherJob{Data: song, Plain: true}); err != nil {
+	return err
+}
 ```
 
-`Connect` uses the default AWS credential chain: environment variables, shared files, or an IAM role. For static credentials, set `Key` and `Secret`. If you have an `*sqs.Client`, use `NewQueue`.
+`Connect` uses the default AWS credential chain: environment variables, shared files, or an IAM role. For static credentials, set `Key` and `Secret`. If you have an `*sqs.Client`, use `NewQueue`, and give the client an HTTP timeout.
 
 `DispatcherJob` also has `Queue`, `Delay`, `MessageGroupID` and `DeduplicationID`.
 
@@ -67,7 +71,7 @@ worker.Register(`App\Jobs\HandlerJob`, plainsqs.HandlerFunc(handleUpdate))
 return worker.Run(ctx)
 ```
 
-A handler gets the value of the key `data`. If the message has no such key, the handler gets the full message.
+A handler gets the value of the key `data`. If the message has no such key, or if its value is `null`, the handler gets the full message.
 
 ```go
 func handleMusic(ctx context.Context, job *plainsqs.Job, data json.RawMessage) error {
@@ -83,7 +87,8 @@ func handleMusic(ctx context.Context, job *plainsqs.Job, data json.RawMessage) e
 }
 ```
 
-Use `ctx` in all calls of the handler. It ends at `Timeout`, and the worker cannot stop a handler that ignores it.
+- Use `ctx` in all calls of the handler. It ends at `Timeout`, and the worker cannot stop a handler that ignores it.
+- SQS can deliver a message more than one time. The handler must accept a message that it already handled.
 
 ### What the worker does with a message
 
@@ -115,8 +120,9 @@ func saveFailedJob(ctx context.Context, job plainsqs.FailedJob) error {
 ```
 
 - `OnFailed` can get the same message two times, for example if the delete call fails. The column `uuid` is unique, so the statement must accept a row that is already there. In PostgreSQL, use `ON CONFLICT (uuid) DO NOTHING`.
-- If the message is not valid JSON, `Payload` has the data `null`, and only `OriginalBody` has the text. The table has no column for it. Save it if you need it.
-- In Go, `queue.PushRaw(ctx, payload, queueURL)` sends a failed message again.
+- Use `ctx` here too. It ends after `Timeout`, so a database that does not answer cannot stop the worker.
+- If the message is not valid JSON, `Payload` has the data `null`, and only `OriginalBody` has the text. The table has no column for it. Save it if you need it, and do not send this row again.
+- In Go, `queue.PushRaw(ctx, payload, queueURL)` sends a failed message again. `PushRaw` and `queue:retry` have no message group ID, so they do not work for a FIFO queue. Use `Dispatch` with `Plain` and `MessageGroupID`.
 
 ### More messages at the same time
 
@@ -127,7 +133,7 @@ var group sync.WaitGroup
 for range 8 {
 	group.Go(func() {
 		if err := worker.Run(ctx); err != nil {
-			log.Print(err)
+			log.Fatal(err) // a mistake in the setup
 		}
 	})
 }
@@ -143,6 +149,7 @@ When `ctx` ends, `Run` completes the message in progress and returns. The contex
 The package does not change the settings of your queues.
 
 - **Visibility timeout:** set it longer than `Timeout`. If it is shorter, SQS delivers a message again while the handler runs. The SQS default is 30 seconds and the `Timeout` default is 60 seconds, so change one of them.
+- **Receive message wait time:** if a worker has more than one queue, keep it at 0, or use one worker for each queue. If it is 20 seconds, the worker waits 20 seconds at an empty queue before it looks in the next queue.
 - **Dead-letter queue:** set its maximum receive count higher than `Tries`. If it is not higher, SQS can move a message before `OnFailed` gets it.
 
 ## Test

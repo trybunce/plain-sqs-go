@@ -55,6 +55,9 @@ func NewQueue(client SQSAPI, cfg Config) (*Queue, error) {
 type DispatcherJob struct {
 	// Data is the value to send. The package encodes it with encoding/json.
 	// Use json.RawMessage for data that is JSON text.
+	//
+	// A nil slice or map is null in JSON, and the handler then gets the full
+	// message. Send an empty slice or map.
 	Data any
 
 	// Plain sends only Data. If it is false, the message is
@@ -135,8 +138,8 @@ func (q *Queue) PushRaw(ctx context.Context, payload []byte, queue string) (mess
 	return q.Dispatch(ctx, DispatcherJob{Data: json.RawMessage(payload), Plain: true, Queue: queue})
 }
 
-// Pop receives one message. The job is nil if the queue is empty. The queue is a
-// name, a full URL, or "" for the default queue.
+// Pop receives one message. The job is nil if SQS returns no message. The
+// queue is a name, a full URL, or "" for the default queue.
 //
 // The attributes of the queue control the wait time and the visibility timeout.
 func (q *Queue) Pop(ctx context.Context, queue string) (*Job, error) {

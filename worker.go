@@ -65,7 +65,7 @@ type FailedJob struct {
 }
 
 // Worker receives messages and gives them to handlers. Do not change a Worker
-// while it handles a message.
+// while Run or ProcessNext is in progress.
 type Worker struct {
 	// Queues are queue names or full URLs. The first queue has the highest
 	// priority.
@@ -148,8 +148,9 @@ func (w *Worker) Run(ctx context.Context) error {
 	return nil
 }
 
-// ProcessNext handles one message, as queue:work --once does. found is false if
-// all queues are empty or if ctx ended.
+// ProcessNext handles one message, as queue:work --once does. But it applies
+// Timeout, and it does not wait if it finds no message. found is false if no
+// queue gave a message or if ctx ended.
 //
 // The error is a setup error or a receive error. After a receive error, the
 // worker looks in the next queue, so found can also be true. The error of a
