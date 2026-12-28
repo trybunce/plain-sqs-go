@@ -97,3 +97,12 @@ func TestEncodeError(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckFormat(t *testing.T) {
+	if err := checkFormat(payloadVersion); err != nil {
+		t.Errorf("got %v, want nil", err)
+	}
+	if err := checkFormat(payloadVersion + 1); err == nil {
+		t.Error("got no error for a format that Laravel Go cannot read")
+	}
+}

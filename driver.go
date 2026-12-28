@@ -49,6 +49,9 @@ func New(client SQSAPI, cfg Config) (*Driver, error) {
 	if cfg.DefaultHandler == "" {
 		return nil, errors.New("plainsqs: Config.DefaultHandler is empty")
 	}
+	if err := checkFormat(payloadVersion); err != nil {
+		return nil, err
+	}
 	cfg.Key, cfg.Secret, cfg.Token = "", "", "" // do not keep secrets that a log could show
 	cfg.Handlers = maps.Clone(cfg.Handlers)
 	return &Driver{client: client, cfg: cfg}, nil

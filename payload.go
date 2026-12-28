@@ -2,7 +2,11 @@ package plainsqs
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
+
+	"go.laravel.com/queue"
 )
 
 // envelope is the default message format of the PHP package.
@@ -22,6 +26,28 @@ type queuedJob struct {
 	Data         json.RawMessage `json:"data"`
 	DispatchedAt int64           `json:"dispatched_at"` // Unix time in seconds
 	Group        string          `json:"group,omitempty"`
+}
+
+// checkFormat returns an error if this version of Laravel Go cannot read a
+// queuedJob. The format is internal to Laravel Go, and its worker deletes each
+// message that it cannot read.
+func checkFormat(version int) error {
+	payload, err := encode(queuedJob{Version: version, Data: json.RawMessage("{}")})
+	if err != nil {
+		return err
+	}
+	q, err := queue.New(queue.Config{
+		Default:     "discard",
+		Connections: map[string]queue.Connection{"discard": {Driver: queue.DiscardDriver}},
+	})
+	if err != nil {
+		return err
+	}
+	// Retry reads the payload as the worker does. Then the driver discards the job.
+	if err := q.Retry(context.Background(), queue.FailedJob{Connection: "discard", Payload: payload}); err != nil {
+		return fmt.Errorf("plainsqs: this version of Laravel Go has a different job format: %w", err)
+	}
+	return nil
 }
 
 // encode is json.Marshal without HTML escapes. PHP does not escape <, > and &.
