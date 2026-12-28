@@ -67,7 +67,8 @@ You can keep the PHP class names. Return the same name from `JobName`, for examp
 | 6 | At the timeout, the worker process stops. | At the timeout, the context of the job ends. | Use `ctx` in all calls of the job. |
 | 7 | The table `failed_jobs` has the columns `uuid` and `exception`. | The table of Laravel Go has the columns `job_id` and `error`. | If the applications share a database, set `DB_QUEUE_FAILED_TABLE` to a different name in Go. |
 | 8 | An empty `key` or `secret` does not work ([#68](https://github.com/dusterio/laravel-plain-sqs/pull/68)). | `Connect` uses the default AWS credential chain. | Nothing. |
-| 9 | An AWS SDK from before November 2023 sends requests to the host in `prefix` ([aws-sdk-php #2823](https://github.com/aws/aws-sdk-php/pull/2823)). | The SDK sends requests to the AWS endpoint of the region. | For a VPC endpoint or a local SQS, set `Endpoint`. |
+| 9 | If the receive call of a queue fails, the worker does not look in the queues after it. | The worker looks in the next queue, and the error goes to the log. | Nothing. |
+| 10 | An AWS SDK from before November 2023 sends requests to the host in `prefix` ([aws-sdk-php #2823](https://github.com/aws/aws-sdk-php/pull/2823)). | The SDK sends requests to the AWS endpoint of the region. | For a VPC endpoint or a local SQS, set `Endpoint`. |
 
 These things can look like errors, but they are the same in PHP and Go:
 

@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -108,6 +110,36 @@ func TestReserveAtStop(t *testing.T) {
 	}
 	if got := len(client.received); got != 1 {
 		t.Errorf("got %d requests, want 1", got)
+	}
+}
+
+// brokenQueue is an SQS in which the queue "music" does not work.
+type brokenQueue struct{ *fakeSQS }
+
+func (b brokenQueue) ReceiveMessage(ctx context.Context, in *sqs.ReceiveMessageInput, _ ...func(*sqs.Options)) (*sqs.ReceiveMessageOutput, error) {
+	if strings.HasSuffix(*in.QueueUrl, "/music") {
+		return nil, errors.New("broken")
+	}
+	return b.fakeSQS.ReceiveMessage(ctx, in)
+}
+
+func TestReserveAfterBrokenQueue(t *testing.T) {
+	var log strings.Builder
+	defer slog.SetDefault(slog.Default())
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+
+	client := &fakeSQS{}
+	client.send(t, "updates", `{}`)
+	driver := newTestDriver(t, brokenQueue{client})
+
+	if got := reserve(t, driver, "music", "updates").Queue(); got != "updates" {
+		t.Errorf("got a job from %s, want updates", got)
+	}
+	if !strings.Contains(log.String(), "broken") {
+		t.Errorf("got the log %q, want the error of the queue music", log.String())
+	}
+	if job, err := driver.Reserve(t.Context(), []string{"music", "updates"}); job != nil || err == nil {
+		t.Errorf("got %v and %v without a job, want the error of the queue music", job, err)
 	}
 }
 

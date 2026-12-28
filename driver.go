@@ -22,6 +22,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"math"
 	"slices"
@@ -188,22 +189,28 @@ func (d *Driver) Push(ctx context.Context, name string, payload []byte, delay ti
 // If the message is null or is not valid JSON, the worker gets the text as it is.
 // Laravel Go cannot read it, so the job fails, and failed_jobs keeps the text.
 //
+// After an error, Reserve looks in the next queue. It returns the error if no queue
+// has a message. If a queue has one, the error goes to the log, because the worker
+// does not run a job that comes with an error.
+//
 // If ctx ends, Reserve completes the request in progress. SQS counts a delivery as
 // a try, also if nobody gets the answer, and the default is only one try.
 func (d *Driver) Reserve(ctx context.Context, queues []string) (queue.Reserved, error) {
+	var errs error
 	for _, name := range queues {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		job, err := d.receive(context.WithoutCancel(ctx), name)
-		if err != nil {
-			return nil, err
-		}
 		if job != nil {
+			if errs != nil {
+				slog.WarnContext(ctx, "a queue with a higher priority has an error", "error", errs)
+			}
 			return job, nil
 		}
+		errs = errors.Join(errs, err)
 	}
-	return nil, nil
+	return nil, errs
 }
 
 func (d *Driver) receive(ctx context.Context, name string) (*job, error) {
