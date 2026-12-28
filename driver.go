@@ -194,8 +194,9 @@ func (d *Driver) Push(ctx context.Context, name string, payload []byte, delay ti
 // handler of the queue. The data of the job is the value of the key "data" if it
 // is set, or the full message. The ID of the job is the SQS message ID.
 //
-// If the message is null or is not valid JSON, the worker gets the text as it is.
-// Laravel Go cannot read it, so the job fails, and failed_jobs keeps the text.
+// If the message is null or is not valid JSON, the worker gets the text, and a
+// broken object as a JSON string. Laravel Go cannot read it, so the job fails, and
+// failed_jobs keeps the text.
 //
 // After an error, Reserve looks in the next queue. It returns the error if no queue
 // has a message. If a queue has one, the error goes to the log, because the worker

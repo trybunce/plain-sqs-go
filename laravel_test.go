@@ -191,12 +191,18 @@ func TestWorkerRetryFor(t *testing.T) {
 }
 
 func TestWorkerFailsUnreadableMessage(t *testing.T) {
-	for _, body := range []string{"null", "<xml/>", `{"music":"Sail","music":"Run"}`} {
+	for _, body := range []string{
+		"null",
+		"<xml/>",
+		`{"music":"Sail"`,
+		`{"music":"Sail","music":"Run"}`,
+		strings.Repeat("[", 10_000) + strings.Repeat("]", 10_000), // the maximum depth in Go
+	} {
 		client := &fakeSQS{}
 		client.send(t, "music", body)
 		outcome := work(t, newTestDriver(t, client), "music", func(context.Context, string) error { return nil })
 		if outcome != queue.Failed || len(client.messages) != 0 {
-			t.Errorf("body %s: got the outcome %q and %d messages, want failed and 0", body, outcome, len(client.messages))
+			t.Errorf("body %.40s: got the outcome %q and %d messages, want failed and 0", body, outcome, len(client.messages))
 		}
 	}
 }

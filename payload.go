@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"go.laravel.com/queue"
 )
@@ -95,6 +96,17 @@ func unwrap(payload json.RawMessage) json.RawMessage {
 		return object["data"]
 	}
 	return payload
+}
+
+// unreadable returns a payload that Laravel Go cannot read, so the job fails and
+// failed_jobs keeps the text. Laravel Go reads the ID of a broken object, and
+// replaces the failed job that has this ID. In a JSON string, it finds no ID.
+func unreadable(body string) []byte {
+	if strings.HasPrefix(strings.TrimSpace(body), "{") {
+		text, _ := encode(body) // a string has no JSON error
+		return text
+	}
+	return []byte(body)
 }
 
 // handlerData returns the part of a message body that the job gets: the value of

@@ -45,7 +45,7 @@ func newJob(client SQSAPI, queueURL, name, handler string, message types.Message
 	body := aws.ToString(message.Body)
 	data := handlerData(body)
 	if data == nil {
-		j.payload = []byte(body)
+		j.payload = unreadable(body)
 		return j, nil
 	}
 	j.payload, err = encode(queuedJob{
@@ -56,8 +56,8 @@ func newJob(client SQSAPI, queueURL, name, handler string, message types.Message
 		DispatchedAt: sent / 1000,
 		Group:        message.Attributes["MessageGroupId"],
 	})
-	if err != nil {
-		return nil, fmt.Errorf("plainsqs: encode message %s: %w", j.id(), err)
+	if err != nil { // the body has the maximum depth of JSON in Go, and the job adds one level
+		j.payload = unreadable(body)
 	}
 	return j, nil
 }

@@ -40,6 +40,9 @@ func TestReserve(t *testing.T) {
 		// Laravel Go cannot read these payloads. It fails the job and keeps the payload.
 		{"null", "updates", "", "null", "null"},
 		{"not JSON", "updates", "", "<xml/>", "<xml/>"},
+		// Laravel Go reads the ID of a broken object, and replaces the failed job that
+		// has this ID. In a JSON string, it finds no ID.
+		{"broken object", "updates", "", ` {"id":"1","a":`, `" {\"id\":\"1\",\"a\":"`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
