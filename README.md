@@ -71,7 +71,8 @@ go run . queue:work sqs-plain --queue=music,updates --concurrency=8
 - If the data is not an object, or if it can have different forms, give the job the methods `MarshalJSON` and `UnmarshalJSON`.
 - Each delivery is one try, also after `queue.Release`. The default is 1 try. If a job uses `queue.Release`, set `Tries` or `RetryFor`.
 - SQS can deliver a message more than one time. The job must accept a message that it already handled.
-- If Laravel Go cannot read a message, the job fails immediately, and `failed_jobs` keeps the message.
+- When a job fails for the last time, Laravel Go deletes the message from SQS, and only the table `failed_jobs` keeps it. The migration `queue.CreateTables` makes this table. Without a database and this table, the message is lost.
+- If Laravel Go cannot read a message, the job fails immediately.
 - If you change the job of a queue in `Handlers`, `queue:retry` returns an error for the older failed jobs of this queue. First change the value of `job` in their column `payload`.
 
 ## Send messages
@@ -90,7 +91,7 @@ The message has only the data of the job. This has some effects:
 - The maximum delay is 15 minutes. A FIFO queue does not accept a delay.
 - If your job has a field with the key `data`, the receiver gets only the value of this field.
 
-`driver.Dispatch` sends the default format of the PHP package. It returns the SQS message ID.
+`driver.Dispatch` sends the default format of the PHP package, and returns the SQS message ID. Keep the `driver` of the function `register` in a package variable to use it in other functions.
 
 ```go
 song := map[string]any{"music": "Sail", "time": 259}
