@@ -31,21 +31,21 @@ type SQSAPI interface {
 	PurgeQueue(context.Context, *sqs.PurgeQueueInput, ...func(*sqs.Options)) (*sqs.PurgeQueueOutput, error)
 }
 
-// Queue is a connection to SQS. It is safe for concurrent use.
-type Queue struct {
+// Driver is a connection to SQS. It is safe for concurrent use.
+type Driver struct {
 	client SQSAPI
 	cfg    Config
 }
 
-// NewQueue returns a Queue that uses your SQS client. Give the client an HTTP
+// New returns a Driver that uses your SQS client. Give the client an HTTP
 // timeout, because a call with no answer does not stop without it.
-func NewQueue(client SQSAPI, cfg Config) (*Queue, error) {
+func New(client SQSAPI, cfg Config) (*Driver, error) {
 	if cfg.DefaultHandler == "" {
 		return nil, errors.New("plainsqs: Config.DefaultHandler is empty")
 	}
 	cfg.Key, cfg.Secret, cfg.Token = "", "", "" // do not keep secrets that a log could show
 	cfg.Handlers = maps.Clone(cfg.Handlers)
-	return &Queue{client: client, cfg: cfg}, nil
+	return &Driver{client: client, cfg: cfg}, nil
 }
 
 // DispatcherJob is a message to send.
@@ -81,12 +81,12 @@ type DispatcherJob struct {
 }
 
 // Dispatch sends a message and returns the message ID.
-func (q *Queue) Dispatch(ctx context.Context, job DispatcherJob) (messageID string, err error) {
-	url, err := q.cfg.queueURL(job.Queue)
+func (d *Driver) Dispatch(ctx context.Context, job DispatcherJob) (messageID string, err error) {
+	url, err := d.cfg.queueURL(job.Queue)
 	if err != nil {
 		return "", err
 	}
-	body, err := job.body(q.cfg.DefaultHandler)
+	body, err := job.body(d.cfg.DefaultHandler)
 	if err != nil {
 		return "", fmt.Errorf("plainsqs: encode message: %w", err)
 	}
@@ -104,7 +104,7 @@ func (q *Queue) Dispatch(ctx context.Context, job DispatcherJob) (messageID stri
 		input.DelaySeconds = seconds(job.Delay)
 	}
 
-	output, err := q.client.SendMessage(ctx, input)
+	output, err := d.client.SendMessage(ctx, input)
 	if err != nil {
 		return "", fmt.Errorf("plainsqs: send message to %s: %w", url, err)
 	}
@@ -128,23 +128,23 @@ func (job DispatcherJob) body(defaultHandler string) (string, error) {
 // "" for the default queue.
 //
 // For a FIFO queue, use Dispatch with Plain and MessageGroupID.
-func (q *Queue) PushRaw(ctx context.Context, payload []byte, queue string) (messageID string, err error) {
+func (d *Driver) PushRaw(ctx context.Context, payload []byte, queue string) (messageID string, err error) {
 	if !json.Valid(payload) {
 		return "", errors.New("plainsqs: payload is not valid JSON")
 	}
-	return q.Dispatch(ctx, DispatcherJob{Data: json.RawMessage(payload), Plain: true, Queue: queue})
+	return d.Dispatch(ctx, DispatcherJob{Data: json.RawMessage(payload), Plain: true, Queue: queue})
 }
 
 // Pop receives one message. The job is nil if SQS returns no message. The
 // queue is a name, a full URL, or "" for the default queue.
 //
 // The attributes of the queue control the wait time and the visibility timeout.
-func (q *Queue) Pop(ctx context.Context, queue string) (*Job, error) {
-	url, err := q.cfg.queueURL(queue)
+func (d *Driver) Pop(ctx context.Context, queue string) (*Job, error) {
+	url, err := d.cfg.queueURL(queue)
 	if err != nil {
 		return nil, err
 	}
-	output, err := q.client.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{
+	output, err := d.client.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{
 		QueueUrl: &url,
 		MessageSystemAttributeNames: []types.MessageSystemAttributeName{
 			types.MessageSystemAttributeNameApproximateReceiveCount,
@@ -156,13 +156,13 @@ func (q *Queue) Pop(ctx context.Context, queue string) (*Job, error) {
 	if len(output.Messages) == 0 {
 		return nil, nil
 	}
-	return newJob(q.client, url, q.cfg.handlerName(url), output.Messages[0])
+	return newJob(d.client, url, d.cfg.handlerName(url), output.Messages[0])
 }
 
 // Size returns the approximate number of messages in a queue. It includes the
 // messages that have a delay and the messages that a worker has now.
-func (q *Queue) Size(ctx context.Context, queue string) (int, error) {
-	url, err := q.cfg.queueURL(queue)
+func (d *Driver) Size(ctx context.Context, queue string) (int, error) {
+	url, err := d.cfg.queueURL(queue)
 	if err != nil {
 		return 0, err
 	}
@@ -171,7 +171,7 @@ func (q *Queue) Size(ctx context.Context, queue string) (int, error) {
 		types.QueueAttributeNameApproximateNumberOfMessagesDelayed,
 		types.QueueAttributeNameApproximateNumberOfMessagesNotVisible,
 	}
-	output, err := q.client.GetQueueAttributes(ctx, &sqs.GetQueueAttributesInput{QueueUrl: &url, AttributeNames: names})
+	output, err := d.client.GetQueueAttributes(ctx, &sqs.GetQueueAttributesInput{QueueUrl: &url, AttributeNames: names})
 	if err != nil {
 		return 0, fmt.Errorf("plainsqs: get size of %s: %w", url, err)
 	}
@@ -188,16 +188,16 @@ func (q *Queue) Size(ctx context.Context, queue string) (int, error) {
 
 // Clear deletes all messages in a queue. It returns the size before the delete.
 // SQS permits this only one time in 60 seconds.
-func (q *Queue) Clear(ctx context.Context, queue string) (int, error) {
-	size, err := q.Size(ctx, queue)
+func (d *Driver) Clear(ctx context.Context, queue string) (int, error) {
+	size, err := d.Size(ctx, queue)
 	if err != nil {
 		return 0, err
 	}
-	url, err := q.cfg.queueURL(queue)
+	url, err := d.cfg.queueURL(queue)
 	if err != nil {
 		return 0, err
 	}
-	if _, err := q.client.PurgeQueue(ctx, &sqs.PurgeQueueInput{QueueUrl: &url}); err != nil {
+	if _, err := d.client.PurgeQueue(ctx, &sqs.PurgeQueueInput{QueueUrl: &url}); err != nil {
 		return 0, fmt.Errorf("plainsqs: clear %s: %w", url, err)
 	}
 	return size, nil

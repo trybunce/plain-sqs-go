@@ -153,11 +153,11 @@ func (f *fakeSQS) find(url, receipt string) (int, error) {
 	return i, nil
 }
 
-// newTestQueue returns a queue with the default queue "updates". The queue
+// newTestDriver returns a driver with the default queue "updates". The queue
 // "music" has the handler MusicJob.
-func newTestQueue(t *testing.T, client SQSAPI) *Queue {
+func newTestDriver(t *testing.T, client SQSAPI) *Driver {
 	t.Helper()
-	queue, err := NewQueue(client, Config{
+	driver, err := New(client, Config{
 		Prefix:         testPrefix,
 		Queue:          "updates",
 		Handlers:       map[string]string{"music": "MusicJob"},
@@ -166,7 +166,7 @@ func newTestQueue(t *testing.T, client SQSAPI) *Queue {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return queue
+	return driver
 }
 
 // send puts a message in a queue as a different application does it.

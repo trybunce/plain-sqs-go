@@ -16,31 +16,31 @@ var config = plainsqs.Config{
 	DefaultHandler: `App\Jobs\HandlerJob`,
 }
 
-func ExampleQueue_Dispatch() {
+func ExampleDriver_Dispatch() {
 	ctx := context.Background()
-	queue, err := plainsqs.Connect(ctx, config)
+	driver, err := plainsqs.Connect(ctx, config)
 	if err != nil {
 		log.Fatal(err)
 	}
 	song := map[string]any{"music": "Sail", "time": 259}
 
 	// {"job":"App\\Jobs\\HandlerJob","data":{"music":"Sail","time":259}}
-	if _, err := queue.Dispatch(ctx, plainsqs.DispatcherJob{Data: song}); err != nil {
+	if _, err := driver.Dispatch(ctx, plainsqs.DispatcherJob{Data: song}); err != nil {
 		log.Fatal(err)
 	}
 
 	// {"music":"Sail","time":259}
-	if _, err := queue.Dispatch(ctx, plainsqs.DispatcherJob{Data: song, Plain: true}); err != nil {
+	if _, err := driver.Dispatch(ctx, plainsqs.DispatcherJob{Data: song, Plain: true}); err != nil {
 		log.Fatal(err)
 	}
 
 	// A different queue and a delay.
-	if _, err := queue.Dispatch(ctx, plainsqs.DispatcherJob{Data: song, Queue: "music", Delay: time.Minute}); err != nil {
+	if _, err := driver.Dispatch(ctx, plainsqs.DispatcherJob{Data: song, Queue: "music", Delay: time.Minute}); err != nil {
 		log.Fatal(err)
 	}
 
 	// A FIFO queue.
-	if _, err := queue.Dispatch(ctx, plainsqs.DispatcherJob{Data: song, Queue: "music.fifo", MessageGroupID: "artist-7"}); err != nil {
+	if _, err := driver.Dispatch(ctx, plainsqs.DispatcherJob{Data: song, Queue: "music.fifo", MessageGroupID: "artist-7"}); err != nil {
 		log.Fatal(err)
 	}
 }

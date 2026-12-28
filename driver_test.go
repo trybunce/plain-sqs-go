@@ -11,21 +11,21 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 )
 
-func TestNewQueueNeedsDefaultHandler(t *testing.T) {
-	if _, err := NewQueue(&fakeSQS{}, Config{}); err == nil {
+func TestNewNeedsDefaultHandler(t *testing.T) {
+	if _, err := New(&fakeSQS{}, Config{}); err == nil {
 		t.Error("got no error")
 	}
 }
 
-// A Queue is safe for concurrent use, so it must not share the map.
-func TestNewQueueCopiesHandlers(t *testing.T) {
+// A Driver is safe for concurrent use, so it must not share the map.
+func TestNewCopiesHandlers(t *testing.T) {
 	handlers := map[string]string{"music": "MusicJob"}
-	queue, err := NewQueue(&fakeSQS{}, Config{Handlers: handlers, DefaultHandler: "HandlerJob"})
+	driver, err := New(&fakeSQS{}, Config{Handlers: handlers, DefaultHandler: "HandlerJob"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	handlers["music"] = "OtherJob"
-	if got := queue.cfg.handlerName(testPrefix + "/music"); got != "MusicJob" {
+	if got := driver.cfg.handlerName(testPrefix + "/music"); got != "MusicJob" {
 		t.Errorf("got the handler %s, want MusicJob", got)
 	}
 }
@@ -54,7 +54,7 @@ func TestDispatchBody(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			client := &fakeSQS{}
-			if _, err := newTestQueue(t, client).Dispatch(t.Context(), test.job); err != nil {
+			if _, err := newTestDriver(t, client).Dispatch(t.Context(), test.job); err != nil {
 				t.Fatal(err)
 			}
 			if got := *client.sent[0].MessageBody; got != test.want {
@@ -96,7 +96,7 @@ func TestDispatchRequest(t *testing.T) {
 			test.job.Plain = true
 			test.want.MessageBody = aws.String(`"x"`)
 
-			id, err := newTestQueue(t, client).Dispatch(t.Context(), test.job)
+			id, err := newTestDriver(t, client).Dispatch(t.Context(), test.job)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -112,9 +112,9 @@ func TestDispatchRequest(t *testing.T) {
 
 func TestDispatchFIFODeduplicationIsUnique(t *testing.T) {
 	client := &fakeSQS{}
-	queue := newTestQueue(t, client)
+	driver := newTestDriver(t, client)
 	for range 2 {
-		if _, err := queue.Dispatch(t.Context(), DispatcherJob{Queue: "orders.fifo", MessageGroupID: "g"}); err != nil {
+		if _, err := driver.Dispatch(t.Context(), DispatcherJob{Queue: "orders.fifo", MessageGroupID: "g"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -127,12 +127,12 @@ func TestDispatchFIFODeduplicationIsUnique(t *testing.T) {
 func TestDispatchErrors(t *testing.T) {
 	broken := errors.New("broken")
 	client := &fakeSQS{errs: map[string]error{"SendMessage": broken}}
-	queue := newTestQueue(t, client)
+	driver := newTestDriver(t, client)
 
-	if _, err := queue.Dispatch(t.Context(), DispatcherJob{}); !errors.Is(err, broken) {
+	if _, err := driver.Dispatch(t.Context(), DispatcherJob{}); !errors.Is(err, broken) {
 		t.Errorf("got %v, want the SQS error", err)
 	}
-	if _, err := queue.Dispatch(t.Context(), DispatcherJob{Data: make(chan int)}); err == nil || errors.Is(err, broken) {
+	if _, err := driver.Dispatch(t.Context(), DispatcherJob{Data: make(chan int)}); err == nil || errors.Is(err, broken) {
 		t.Errorf("got %v, want a JSON error", err)
 	}
 }
@@ -146,7 +146,7 @@ func TestPushRaw(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			client := &fakeSQS{}
-			if _, err := newTestQueue(t, client).PushRaw(t.Context(), []byte(test.payload), "music"); err != nil {
+			if _, err := newTestDriver(t, client).PushRaw(t.Context(), []byte(test.payload), "music"); err != nil {
 				t.Fatal(err)
 			}
 			if got := *client.sent[0].MessageBody; got != test.want {
@@ -163,7 +163,7 @@ func TestPushRaw(t *testing.T) {
 func TestPushRawInvalidJSON(t *testing.T) {
 	for _, payload := range [][]byte{nil, {}, []byte("{bad")} {
 		client := &fakeSQS{}
-		if _, err := newTestQueue(t, client).PushRaw(t.Context(), payload, ""); err == nil {
+		if _, err := newTestDriver(t, client).PushRaw(t.Context(), payload, ""); err == nil {
 			t.Errorf("payload %q: got no error", payload)
 		}
 		if len(client.sent) != 0 {
@@ -172,25 +172,25 @@ func TestPushRawInvalidJSON(t *testing.T) {
 	}
 }
 
-// newFilledQueue returns the queue "updates" with one message that is ready, one
+// newFilledDriver fills the queue "updates" with one message that is ready, one
 // that has a delay, and one that a worker has now. The queue "music" has one.
-func newFilledQueue(t *testing.T, client *fakeSQS) *Queue {
+func newFilledDriver(t *testing.T, client *fakeSQS) *Driver {
 	t.Helper()
-	queue := newTestQueue(t, client)
+	driver := newTestDriver(t, client)
 	client.send(t, "updates", `{}`)
-	pop(t, queue, "updates")
+	pop(t, driver, "updates")
 	client.send(t, "updates", `{}`)
-	if _, err := queue.Dispatch(t.Context(), DispatcherJob{Delay: time.Minute}); err != nil {
+	if _, err := driver.Dispatch(t.Context(), DispatcherJob{Delay: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
 	client.send(t, "music", `{}`)
-	return queue
+	return driver
 }
 
 func TestSize(t *testing.T) {
-	queue := newFilledQueue(t, &fakeSQS{})
+	driver := newFilledDriver(t, &fakeSQS{})
 	for name, want := range map[string]int{"": 3, "music": 1, "empty": 0} {
-		if got, err := queue.Size(t.Context(), name); err != nil || got != want {
+		if got, err := driver.Size(t.Context(), name); err != nil || got != want {
 			t.Errorf("queue %q: got %d and error %v, want %d", name, got, err, want)
 		}
 	}
@@ -198,9 +198,9 @@ func TestSize(t *testing.T) {
 
 func TestClear(t *testing.T) {
 	client := &fakeSQS{}
-	queue := newFilledQueue(t, client)
+	driver := newFilledDriver(t, client)
 
-	if got, err := queue.Clear(t.Context(), ""); err != nil || got != 3 {
+	if got, err := driver.Clear(t.Context(), ""); err != nil || got != 3 {
 		t.Errorf("got %d and error %v, want 3", got, err)
 	}
 	if len(client.messages) != 1 || client.messages[0].url != testPrefix+"/music" {
@@ -212,7 +212,7 @@ func TestSizeAndClearErrors(t *testing.T) {
 	broken := errors.New("broken")
 	for _, operation := range []string{"GetQueueAttributes", "PurgeQueue"} {
 		client := &fakeSQS{errs: map[string]error{operation: broken}}
-		if _, err := newFilledQueue(t, client).Clear(t.Context(), ""); !errors.Is(err, broken) {
+		if _, err := newFilledDriver(t, client).Clear(t.Context(), ""); !errors.Is(err, broken) {
 			t.Errorf("%s: got %v, want the SQS error", operation, err)
 		}
 		if len(client.messages) != 4 {

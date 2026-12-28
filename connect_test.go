@@ -95,11 +95,11 @@ func TestConnectCredentials(t *testing.T) {
 			test.cfg.Prefix = testPrefix
 			test.cfg.DefaultHandler = "HandlerJob"
 
-			queue, err := Connect(t.Context(), test.cfg)
+			driver, err := Connect(t.Context(), test.cfg)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := queue.Dispatch(t.Context(), DispatcherJob{Queue: "music"}); err != nil {
+			if _, err := driver.Dispatch(t.Context(), DispatcherJob{Queue: "music"}); err != nil {
 				t.Fatal(err)
 			}
 			authorization := header.Get("Authorization")
@@ -118,27 +118,27 @@ func TestConnectCredentials(t *testing.T) {
 
 // Without this timeout, one lost connection can stop a worker forever.
 func TestConnectTimeout(t *testing.T) {
-	queue, err := Connect(t.Context(), Config{Region: "eu-west-1", DefaultHandler: "HandlerJob"})
+	driver, err := Connect(t.Context(), Config{Region: "eu-west-1", DefaultHandler: "HandlerJob"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := queue.client.(*sqs.Client).Options().HTTPClient.(*awshttp.BuildableClient)
+	client := driver.client.(*sqs.Client).Options().HTTPClient.(*awshttp.BuildableClient)
 	if got := client.GetTimeout(); got != time.Minute {
 		t.Errorf("got the HTTP timeout %v, want 1m", got)
 	}
 }
 
-func TestQueueDoesNotShowSecrets(t *testing.T) {
-	queue, err := Connect(t.Context(), Config{
+func TestDriverDoesNotShowSecrets(t *testing.T) {
+	driver, err := Connect(t.Context(), Config{
 		Key: "key-1", Secret: "secret-1", Token: "token-1", Region: "eu-west-1", DefaultHandler: "HandlerJob",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := fmt.Sprintf("%+v", queue)
+	text := fmt.Sprintf("%+v", driver)
 	for _, secret := range []string{"key-1", "secret-1", "token-1"} {
 		if strings.Contains(text, secret) {
-			t.Errorf("the text of the queue shows %s", secret)
+			t.Errorf("the text of the driver shows %s", secret)
 		}
 	}
 }
@@ -147,7 +147,7 @@ func TestQueueDoesNotShowSecrets(t *testing.T) {
 func TestConnectOperations(t *testing.T) {
 	setAWSEnvironment(t)
 	endpoint, _ := startSQS(t, &fakeSQS{})
-	queue, err := Connect(t.Context(), Config{
+	driver, err := Connect(t.Context(), Config{
 		Endpoint:       endpoint,
 		Prefix:         testPrefix,
 		Queue:          "updates",
@@ -157,31 +157,31 @@ func TestConnectOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	id, err := queue.Dispatch(t.Context(), DispatcherJob{Data: map[string]string{"html": "<b>é</b>"}})
+	id, err := driver.Dispatch(t.Context(), DispatcherJob{Data: map[string]string{"html": "<b>é</b>"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	job := pop(t, queue, "")
+	job := pop(t, driver, "")
 	if job.ID() != id || string(job.data) != `{"html":"<b>é</b>"}` || job.Attempts() != 1 {
 		t.Errorf("got message %s with data %s and %d attempts", job.ID(), job.data, job.Attempts())
 	}
 	if err := job.Release(t.Context(), 0); err != nil {
 		t.Fatal(err)
 	}
-	job = pop(t, queue, "")
+	job = pop(t, driver, "")
 	if job.Attempts() != 2 {
 		t.Errorf("got %d attempts, want 2", job.Attempts())
 	}
 	if err := job.Delete(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := queue.Dispatch(t.Context(), DispatcherJob{Delay: time.Minute}); err != nil {
+	if _, err := driver.Dispatch(t.Context(), DispatcherJob{Delay: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
-	if size, err := queue.Clear(t.Context(), ""); err != nil || size != 1 {
+	if size, err := driver.Clear(t.Context(), ""); err != nil || size != 1 {
 		t.Errorf("got size %d and error %v, want 1", size, err)
 	}
-	if size, err := queue.Size(t.Context(), ""); err != nil || size != 0 {
+	if size, err := driver.Size(t.Context(), ""); err != nil || size != 0 {
 		t.Errorf("got size %d and error %v, want 0", size, err)
 	}
 }

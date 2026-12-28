@@ -11,7 +11,7 @@ import (
 type Config struct {
 	// Key and Secret are static AWS credentials, and Token is an optional session
 	// token. If Key or Secret is empty, Connect uses the default AWS credential
-	// chain. NewQueue ignores these three values, Region and Endpoint.
+	// chain. New ignores these three values, Region and Endpoint.
 	Key, Secret, Token string
 
 	// Region is the AWS region. The default comes from the AWS environment.

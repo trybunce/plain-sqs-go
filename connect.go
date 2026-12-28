@@ -15,9 +15,9 @@ import (
 // httpTimeout is the HTTP timeout of the Laravel SQS connector.
 const httpTimeout = 60 * time.Second
 
-// Connect makes an SQS client from the config and returns a Queue. If you have
-// an SQS client, use NewQueue.
-func Connect(ctx context.Context, cfg Config) (*Queue, error) {
+// Connect makes an SQS client from the config and returns a Driver. If you have
+// an SQS client, use New.
+func Connect(ctx context.Context, cfg Config) (*Driver, error) {
 	var provider aws.CredentialsProvider // nil is the default AWS credential chain
 	if cfg.Key != "" && cfg.Secret != "" {
 		provider = credentials.NewStaticCredentialsProvider(cfg.Key, cfg.Secret, cfg.Token)
@@ -35,5 +35,5 @@ func Connect(ctx context.Context, cfg Config) (*Queue, error) {
 			options.BaseEndpoint = &cfg.Endpoint
 		}
 	})
-	return NewQueue(client, cfg)
+	return New(client, cfg)
 }

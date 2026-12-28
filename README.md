@@ -15,7 +15,7 @@ You need Go 1.25 or later.
 ## Send messages
 
 ```go
-queue, err := plainsqs.Connect(ctx, plainsqs.Config{
+driver, err := plainsqs.Connect(ctx, plainsqs.Config{
 	Region:         "eu-west-1",
 	Prefix:         "https://sqs.eu-west-1.amazonaws.com/123456789012",
 	Queue:          "updates", // the default queue
@@ -27,17 +27,17 @@ if err != nil {
 song := map[string]any{"music": "Sail", "time": 259}
 
 // Sends {"job":"App\\Jobs\\HandlerJob","data":{"music":"Sail","time":259}}
-if _, err := queue.Dispatch(ctx, plainsqs.DispatcherJob{Data: song}); err != nil {
+if _, err := driver.Dispatch(ctx, plainsqs.DispatcherJob{Data: song}); err != nil {
 	return err
 }
 
 // Sends {"music":"Sail","time":259}
-if _, err := queue.Dispatch(ctx, plainsqs.DispatcherJob{Data: song, Plain: true}); err != nil {
+if _, err := driver.Dispatch(ctx, plainsqs.DispatcherJob{Data: song, Plain: true}); err != nil {
 	return err
 }
 ```
 
-`Connect` uses the default AWS credential chain: environment variables, shared files, or an IAM role. For static credentials, set `Key` and `Secret`. If you have an `*sqs.Client`, use `NewQueue`, and give the client an HTTP timeout.
+`Connect` uses the default AWS credential chain: environment variables, shared files, or an IAM role. For static credentials, set `Key` and `Secret`. If you have an `*sqs.Client`, use `New`, and give the client an HTTP timeout.
 
 `DispatcherJob` also has `Queue`, `Delay`, `MessageGroupID` and `DeduplicationID`.
 
@@ -48,7 +48,7 @@ if _, err := queue.Dispatch(ctx, plainsqs.DispatcherJob{Data: song, Plain: true}
 `Pop` receives one message. The job is nil if the queue is empty.
 
 ```go
-job, err := queue.Pop(ctx, "music")
+job, err := driver.Pop(ctx, "music")
 if err != nil || job == nil {
 	return err
 }

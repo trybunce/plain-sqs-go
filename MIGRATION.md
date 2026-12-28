@@ -31,15 +31,15 @@ This package is a port of [dusterio/laravel-plain-sqs](https://github.com/duster
 
 | PHP | Go |
 |---|---|
-| `dispatch(new DispatcherJob($data))` | `queue.Dispatch(ctx, DispatcherJob{Data: data})` |
+| `dispatch(new DispatcherJob($data))` | `driver.Dispatch(ctx, DispatcherJob{Data: data})` |
 | `setPlain()` | `DispatcherJob.Plain` |
 | `onQueue('music')` | `DispatcherJob.Queue` |
 | `delay(60)` | `DispatcherJob.Delay` |
 | `onGroup('artist-7')` | `DispatcherJob.MessageGroupID` |
 | `withDeduplicator(...)` | `DispatcherJob.DeduplicationID` |
-| `Queue::pushRaw($json, 'music')` | `queue.PushRaw(ctx, json, "music")` |
-| `Queue::size('music')` | `queue.Size(ctx, "music")` |
-| `queue:clear` | `queue.Clear(ctx, "music")` |
+| `Queue::pushRaw($json, 'music')` | `driver.PushRaw(ctx, json, "music")` |
+| `Queue::size('music')` | `driver.Size(ctx, "music")` |
+| `queue:clear` | `driver.Clear(ctx, "music")` |
 | `$job->release(10)` | `job.Release(ctx, 10*time.Second)` |
 | `$job->delete()` | `job.Delete(ctx)` |
 | `$job->attempts()` | `job.Attempts()` |

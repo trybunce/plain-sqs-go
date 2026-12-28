@@ -13,9 +13,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sqs/types"
 )
 
-func pop(t *testing.T, queue *Queue, name string) *Job {
+func pop(t *testing.T, driver *Driver, name string) *Job {
 	t.Helper()
-	job, err := queue.Pop(t.Context(), name)
+	job, err := driver.Pop(t.Context(), name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func pop(t *testing.T, queue *Queue, name string) *Job {
 }
 
 func TestPopEmptyQueue(t *testing.T) {
-	job, err := newTestQueue(t, &fakeSQS{}).Pop(t.Context(), "")
+	job, err := newTestDriver(t, &fakeSQS{}).Pop(t.Context(), "")
 	if job != nil || err != nil {
 		t.Errorf("got %v and %v, want nil and nil", job, err)
 	}
@@ -36,7 +36,7 @@ func TestPopEmptyQueue(t *testing.T) {
 // request must not set them.
 func TestPopRequest(t *testing.T) {
 	client := &fakeSQS{}
-	if _, err := newTestQueue(t, client).Pop(t.Context(), "music"); err != nil {
+	if _, err := newTestDriver(t, client).Pop(t.Context(), "music"); err != nil {
 		t.Fatal(err)
 	}
 	want := &sqs.ReceiveMessageInput{
@@ -62,7 +62,7 @@ func TestPop(t *testing.T) {
 			client := &fakeSQS{}
 			client.send(t, test.queue, test.body)
 
-			job := pop(t, newTestQueue(t, client), test.queue)
+			job := pop(t, newTestDriver(t, client), test.queue)
 			data, err := job.Data()
 			if err != nil {
 				t.Fatal(err)
@@ -89,7 +89,7 @@ func TestPopInvalidBody(t *testing.T) {
 	client := &fakeSQS{}
 	client.send(t, "updates", "<xml/>")
 
-	job := pop(t, newTestQueue(t, client), "")
+	job := pop(t, newTestDriver(t, client), "")
 	if _, err := job.Data(); !errors.Is(err, ErrInvalidBody) {
 		t.Errorf("got error %v, want ErrInvalidBody", err)
 	}
@@ -111,14 +111,14 @@ func (n noReceiveCount) ReceiveMessage(ctx context.Context, in *sqs.ReceiveMessa
 func TestPopErrors(t *testing.T) {
 	broken := errors.New("broken")
 	client := &fakeSQS{errs: map[string]error{"ReceiveMessage": broken}}
-	if _, err := newTestQueue(t, client).Pop(t.Context(), ""); !errors.Is(err, broken) {
+	if _, err := newTestDriver(t, client).Pop(t.Context(), ""); !errors.Is(err, broken) {
 		t.Errorf("got %v, want the SQS error", err)
 	}
 
 	// Without the receive count, nobody can apply a number of tries.
 	client = &fakeSQS{}
 	client.send(t, "updates", `{}`)
-	if job, err := newTestQueue(t, noReceiveCount{client}).Pop(t.Context(), ""); err == nil {
+	if job, err := newTestDriver(t, noReceiveCount{client}).Pop(t.Context(), ""); err == nil {
 		t.Errorf("got job %v, want an error", job)
 	}
 }
@@ -127,7 +127,7 @@ func TestDelete(t *testing.T) {
 	client := &fakeSQS{}
 	client.send(t, "updates", `{}`)
 
-	job := pop(t, newTestQueue(t, client), "")
+	job := pop(t, newTestDriver(t, client), "")
 	if err := job.Delete(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -146,16 +146,16 @@ func TestRelease(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				client := &fakeSQS{}
 				client.send(t, "updates", `{}`)
-				queue := newTestQueue(t, client)
+				driver := newTestDriver(t, client)
 
-				if err := pop(t, queue, "").Release(t.Context(), delay); err != nil {
+				if err := pop(t, driver, "").Release(t.Context(), delay); err != nil {
 					t.Fatal(err)
 				}
 				if got := time.Until(client.messages[0].visibleAt); got != want {
 					t.Errorf("the message is visible after %s, want %s", got, want)
 				}
 				time.Sleep(want)
-				if got := pop(t, queue, "").Attempts(); got != 2 {
+				if got := pop(t, driver, "").Attempts(); got != 2 {
 					t.Errorf("got %d attempts, want 2", got)
 				}
 			})
@@ -167,7 +167,7 @@ func TestDeleteAndReleaseErrors(t *testing.T) {
 	broken := errors.New("broken")
 	client := &fakeSQS{errs: map[string]error{"DeleteMessage": broken, "ChangeMessageVisibility": broken}}
 	client.send(t, "updates", `{}`)
-	job := pop(t, newTestQueue(t, client), "")
+	job := pop(t, newTestDriver(t, client), "")
 
 	if err := job.Delete(t.Context()); !errors.Is(err, broken) {
 		t.Errorf("Delete: got %v, want the SQS error", err)
@@ -190,12 +190,12 @@ func TestPushRawOfRawBody(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			client := &fakeSQS{}
 			client.send(t, "updates", test.body)
-			queue := newTestQueue(t, client)
+			driver := newTestDriver(t, client)
 
-			if _, err := queue.PushRaw(t.Context(), pop(t, queue, "").RawBody(), ""); err != nil {
+			if _, err := driver.PushRaw(t.Context(), pop(t, driver, "").RawBody(), ""); err != nil {
 				t.Fatal(err)
 			}
-			got, err := pop(t, queue, "").Data()
+			got, err := pop(t, driver, "").Data()
 			if err != nil {
 				t.Fatal(err)
 			}
