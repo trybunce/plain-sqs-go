@@ -3,123 +3,107 @@ package plainsqs
 import (
 	"context"
 	"errors"
-	"reflect"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/aws/aws-sdk-go-v2/service/sqs/types"
+	"github.com/aws/smithy-go"
+	"go.laravel.com/queue"
 )
 
-func pop(t *testing.T, driver *Driver, name string) *Job {
+func reserve(t *testing.T, driver *Driver, queues ...string) queue.Reserved {
 	t.Helper()
-	job, err := driver.Pop(t.Context(), name)
+	job, err := driver.Reserve(t.Context(), queues)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if job == nil {
-		t.Fatalf("queue %q is empty", name)
+		t.Fatalf("the queues %q are empty", queues)
 	}
 	return job
 }
 
-func TestPopEmptyQueue(t *testing.T) {
-	job, err := newTestDriver(t, &fakeSQS{}).Pop(t.Context(), "")
-	if job != nil || err != nil {
-		t.Errorf("got %v and %v, want nil and nil", job, err)
-	}
-}
-
-// The queue attributes control the wait time and the visibility timeout, so the
-// request must not set them.
-func TestPopRequest(t *testing.T) {
-	client := &fakeSQS{}
-	if _, err := newTestDriver(t, client).Pop(t.Context(), "music"); err != nil {
-		t.Fatal(err)
-	}
-	want := &sqs.ReceiveMessageInput{
-		QueueUrl:                    aws.String(testPrefix + "/music"),
-		MessageSystemAttributeNames: []types.MessageSystemAttributeName{"ApproximateReceiveCount"},
-	}
-	if got := client.received[0]; !reflect.DeepEqual(got, want) {
-		t.Errorf("got %s, want %s", toJSON(got), toJSON(want))
-	}
-}
-
-func TestPop(t *testing.T) {
-	tests := []struct{ name, queue, body, data, rawBody string }{
-		{"plain message", "updates", `{"a":1}`,
-			`{"a":1}`, `{"job":"App\\Jobs\\HandlerJob@handle","data":{"a":1},"uuid":"id-1"}`},
-		{"message with data", "updates", `{"event":"e","data":{"a":1}}`,
-			`{"a":1}`, `{"job":"App\\Jobs\\HandlerJob@handle","data":{"a":1},"uuid":"id-1"}`},
-		{"queue with its own handler", "music", `{"a":1}`,
-			`{"a":1}`, `{"job":"MusicJob@handle","data":{"a":1},"uuid":"id-1"}`},
+func TestReserve(t *testing.T) {
+	const updateJob = `{"version":1,"id":"id-1","job":"App\\Jobs\\HandlerJob","data":{"a":1},"dispatched_at":946684800}`
+	tests := []struct{ name, queue, group, body, payload string }{
+		{"plain message", "updates", "", `{"a":1}`, updateJob},
+		{"message with data", "updates", "", `{"event":"e","data":{"a":1}}`, updateJob},
+		{"queue with its own handler", "music", "", `{"a":1}`,
+			`{"version":1,"id":"id-1","job":"MusicJob","data":{"a":1},"dispatched_at":946684800}`},
+		{"message group", "music", "artist-7", `{"a":1}`,
+			`{"version":1,"id":"id-1","job":"MusicJob","data":{"a":1},"dispatched_at":946684800,"group":"artist-7"}`},
+		// Laravel Go cannot read these payloads. It fails the job and keeps the payload.
+		{"null", "updates", "", "null", "null"},
+		{"not JSON", "updates", "", "<xml/>", "<xml/>"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			client := &fakeSQS{}
-			client.send(t, test.queue, test.body)
+			synctest.Test(t, func(t *testing.T) { // the clock starts at 946684800
+				client := &fakeSQS{}
+				client.send(t, test.queue, test.body)
+				client.messages[0].group = test.group
+				driver := newTestDriver(t, client)
+				time.Sleep(time.Minute)
 
-			job := pop(t, newTestDriver(t, client), test.queue)
-			data, err := job.Data()
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, field := range []struct{ name, got, want string }{
-				{"Data", string(data), test.data},
-				{"RawBody", string(job.RawBody()), test.rawBody},
-				{"OriginalBody", job.OriginalBody(), test.body},
-				{"ID", job.ID(), "id-1"},
-				{"QueueURL", job.QueueURL(), testPrefix + "/" + test.queue},
-			} {
-				if field.got != field.want {
-					t.Errorf("%s: got %s, want %s", field.name, field.got, field.want)
+				job := reserve(t, driver, test.queue)
+				if got := string(job.Payload()); got != test.payload {
+					t.Errorf("got the payload %s, want %s", got, test.payload)
 				}
-			}
-			if job.Attempts() != 1 {
-				t.Errorf("got %d attempts, want 1", job.Attempts())
-			}
+				if job.Queue() != test.queue || job.Attempts() != 1 {
+					t.Errorf("got the queue %s and %d attempts, want %s and 1", job.Queue(), job.Attempts(), test.queue)
+				}
+				if got := time.Until(client.messages[0].visibleAt); got != queue.Lease {
+					t.Errorf("got a reservation of %s, want %s", got, queue.Lease)
+				}
+			})
 		})
 	}
 }
 
-func TestPopInvalidBody(t *testing.T) {
+func TestReserveOrder(t *testing.T) {
 	client := &fakeSQS{}
-	client.send(t, "updates", "<xml/>")
+	client.send(t, "updates", `{}`)
+	client.send(t, "music", `{}`)
+	driver := newTestDriver(t, client)
 
-	job := pop(t, newTestDriver(t, client), "")
-	if _, err := job.Data(); !errors.Is(err, ErrInvalidBody) {
-		t.Errorf("got error %v, want ErrInvalidBody", err)
+	for _, want := range []string{"music", "updates"} {
+		if got := reserve(t, driver, "music", "updates").Queue(); got != want {
+			t.Errorf("got a job from %s, want %s", got, want)
+		}
 	}
-	if got, want := string(job.RawBody()), `{"job":"App\\Jobs\\HandlerJob@handle","data":null,"uuid":"id-1"}`; got != want {
-		t.Errorf("got raw body %s, want %s", got, want)
-	}
-	if got := job.OriginalBody(); got != "<xml/>" {
-		t.Errorf("got original body %s", got)
+	if job, err := driver.Reserve(t.Context(), []string{"music", "updates"}); job != nil || err != nil {
+		t.Errorf("got %v and %v from empty queues, want nil and nil", job, err)
 	}
 }
 
-type noReceiveCount struct{ *fakeSQS }
-
-func (n noReceiveCount) ReceiveMessage(ctx context.Context, in *sqs.ReceiveMessageInput, _ ...func(*sqs.Options)) (*sqs.ReceiveMessageOutput, error) {
-	in.MessageSystemAttributeNames = nil
-	return n.fakeSQS.ReceiveMessage(ctx, in)
+// noAttribute is an SQS that does not return one of the attributes.
+type noAttribute struct {
+	*fakeSQS
+	name types.MessageSystemAttributeName
 }
 
-func TestPopErrors(t *testing.T) {
+func (n noAttribute) ReceiveMessage(ctx context.Context, in *sqs.ReceiveMessageInput, _ ...func(*sqs.Options)) (*sqs.ReceiveMessageOutput, error) {
+	out, err := n.fakeSQS.ReceiveMessage(ctx, in)
+	delete(out.Messages[0].Attributes, string(n.name))
+	return out, err
+}
+
+func TestReserveErrors(t *testing.T) {
 	broken := errors.New("broken")
 	client := &fakeSQS{errs: map[string]error{"ReceiveMessage": broken}}
-	if _, err := newTestDriver(t, client).Pop(t.Context(), ""); !errors.Is(err, broken) {
-		t.Errorf("got %v, want the SQS error", err)
+	if job, err := newTestDriver(t, client).Reserve(t.Context(), []string{"music"}); job != nil || !errors.Is(err, broken) {
+		t.Errorf("got %v and %v, want the SQS error", job, err)
 	}
 
-	// Without the receive count, nobody can apply a number of tries.
-	client = &fakeSQS{}
-	client.send(t, "updates", `{}`)
-	if job, err := newTestDriver(t, noReceiveCount{client}).Pop(t.Context(), ""); err == nil {
-		t.Errorf("got job %v, want an error", job)
+	// Without these attributes, Tries and RetryFor of a job have no effect.
+	for _, name := range []types.MessageSystemAttributeName{"ApproximateReceiveCount", "SentTimestamp"} {
+		client := &fakeSQS{}
+		client.send(t, "music", `{}`)
+		if job, err := newTestDriver(t, noAttribute{client, name}).Reserve(t.Context(), []string{"music"}); job != nil || err == nil {
+			t.Errorf("no %s: got %v and %v, want an error", name, job, err)
+		}
 	}
 }
 
@@ -127,13 +111,29 @@ func TestDelete(t *testing.T) {
 	client := &fakeSQS{}
 	client.send(t, "updates", `{}`)
 
-	job := pop(t, newTestDriver(t, client), "")
-	if err := job.Delete(t.Context()); err != nil {
-		t.Fatal(err)
+	held, err := reserve(t, newTestDriver(t, client), "updates").Delete(t.Context())
+	if !held || err != nil {
+		t.Errorf("got %t and %v, want true", held, err)
 	}
 	if len(client.messages) != 0 {
 		t.Error("the message is still in the queue")
 	}
+}
+
+func TestRenew(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &fakeSQS{}
+		client.send(t, "updates", `{}`)
+		job := reserve(t, newTestDriver(t, client), "updates")
+
+		time.Sleep(queue.Heartbeat)
+		if held, err := job.Renew(t.Context()); !held || err != nil {
+			t.Errorf("got %t and %v, want true", held, err)
+		}
+		if got := time.Until(client.messages[0].visibleAt); got != queue.Lease {
+			t.Errorf("got a reservation of %s, want %s", got, queue.Lease)
+		}
+	})
 }
 
 func TestRelease(t *testing.T) {
@@ -141,21 +141,25 @@ func TestRelease(t *testing.T) {
 		0:                       0,
 		10 * time.Second:        10 * time.Second,
 		1500 * time.Millisecond: 2 * time.Second,
+		// SQS refuses a delay that ends more than 12 hours after the delivery.
+		24 * time.Hour: 12*time.Hour - 30*time.Second - 2*time.Second,
 	} {
 		t.Run(delay.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				client := &fakeSQS{}
 				client.send(t, "updates", `{}`)
 				driver := newTestDriver(t, client)
+				job := reserve(t, driver, "updates")
+				time.Sleep(30 * time.Second)
 
-				if err := pop(t, driver, "").Release(t.Context(), delay); err != nil {
-					t.Fatal(err)
+				if held, err := job.Release(t.Context(), delay); !held || err != nil {
+					t.Fatalf("got %t and %v, want true", held, err)
 				}
 				if got := time.Until(client.messages[0].visibleAt); got != want {
 					t.Errorf("the message is visible after %s, want %s", got, want)
 				}
 				time.Sleep(want)
-				if got := pop(t, driver, "").Attempts(); got != 2 {
+				if got := reserve(t, driver, "updates").Attempts(); got != 2 {
 					t.Errorf("got %d attempts, want 2", got)
 				}
 			})
@@ -163,22 +167,42 @@ func TestRelease(t *testing.T) {
 	}
 }
 
-func TestDeleteAndReleaseErrors(t *testing.T) {
+// The worker must not see an error if SQS gave the message to a different worker.
+func TestLostReservation(t *testing.T) {
 	broken := errors.New("broken")
-	client := &fakeSQS{errs: map[string]error{"DeleteMessage": broken, "ChangeMessageVisibility": broken}}
-	client.send(t, "updates", `{}`)
-	job := pop(t, newTestDriver(t, client), "")
-
-	if err := job.Delete(t.Context()); !errors.Is(err, broken) {
-		t.Errorf("Delete: got %v, want the SQS error", err)
+	wrongTimeout := invalidParameter("Value 43201 for parameter VisibilityTimeout is invalid.")
+	tests := []struct {
+		name      string
+		err, want error
+	}{
+		{"old receipt", &types.ReceiptHandleIsInvalid{}, nil},
+		{"message that is visible again", &types.MessageNotInflight{}, nil},
+		{"message that is visible again, old error code", &smithy.GenericAPIError{Code: "AWS.SimpleQueueService.MessageNotInflight"}, nil},
+		{"receipt that ended in a FIFO queue", invalidParameter("Value x for parameter ReceiptHandle is invalid. Reason: The receipt handle has expired."), nil},
+		{"other parameter", wrongTimeout, wrongTimeout},
+		{"no answer", broken, broken},
 	}
-	if err := job.Release(t.Context(), 0); !errors.Is(err, broken) {
-		t.Errorf("Release: got %v, want the SQS error", err)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			client := &fakeSQS{errs: map[string]error{"DeleteMessage": test.err, "ChangeMessageVisibility": test.err}}
+			client.send(t, "updates", `{}`)
+			job := reserve(t, newTestDriver(t, client), "updates")
+
+			for method, call := range map[string]func() (bool, error){
+				"Renew":   func() (bool, error) { return job.Renew(t.Context()) },
+				"Delete":  func() (bool, error) { return job.Delete(t.Context()) },
+				"Release": func() (bool, error) { return job.Release(t.Context(), 0) },
+			} {
+				if held, err := call(); held || !errors.Is(err, test.want) {
+					t.Errorf("%s: got %t and %v, want false and %v", method, held, err, test.want)
+				}
+			}
+		})
 	}
 }
 
-// A failed message that is sent again must give the handler the same data.
-func TestPushRawOfRawBody(t *testing.T) {
+// A failed message that is sent again must give the job the same data.
+func TestPushRawOfPayload(t *testing.T) {
 	tests := []struct{ name, body, want string }{
 		{"plain message", `{"a":1}`, `{"a":1}`},
 		{"message from Dispatch", `{"job":"H","data":{"a":1}}`, `{"a":1}`},
@@ -192,14 +216,10 @@ func TestPushRawOfRawBody(t *testing.T) {
 			client.send(t, "updates", test.body)
 			driver := newTestDriver(t, client)
 
-			if _, err := driver.PushRaw(t.Context(), pop(t, driver, "").RawBody(), ""); err != nil {
+			if _, err := driver.PushRaw(t.Context(), reserve(t, driver, "updates").Payload(), "updates"); err != nil {
 				t.Fatal(err)
 			}
-			got, err := pop(t, driver, "").Data()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if string(got) != test.want {
+			if got := string(fields(reserve(t, driver, "updates").Payload())["data"]); got != test.want {
 				t.Errorf("got %s, want %s", got, test.want)
 			}
 		})

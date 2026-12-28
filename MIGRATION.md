@@ -40,25 +40,24 @@ This package is a port of [dusterio/laravel-plain-sqs](https://github.com/duster
 | `Queue::pushRaw($json, 'music')` | `driver.PushRaw(ctx, json, "music")` |
 | `Queue::size('music')` | `driver.Sizes(ctx, "music")`, then `Total()` |
 | `queue:clear` | `driver.Clear(ctx, "music")` |
-| `$job->release(10)` | `job.Release(ctx, 10*time.Second)` |
-| `$job->delete()` | `job.Delete(ctx)` |
-| `$job->attempts()` | `job.Attempts()` |
-| `$job->getJobId()` | `job.ID()` |
-| `$job->getQueue()` | `job.QueueURL()` |
-| `$job->getRawBody()` | `job.RawBody()` |
+| `$job->release(10)` | `return queue.Release(10*time.Second)` |
+| `$job->delete()` | `return queue.Delete()` |
+| `$job->attempts()` | `queue.AttemptOf(ctx).Number()` |
+| `$job->getJobId()` | `queue.AttemptOf(ctx).ID()` |
+| `$job->getQueue()` | `queue.AttemptOf(ctx).Queue()`. It is the name that the worker uses, not the URL. |
 
 ## What is different
 
 | | PHP | Go | What you must do |
 |---|---|---|---|
 | 1 | If a handler calls `release()` and returns, the package deletes the message ([#64](https://github.com/dusterio/laravel-plain-sqs/issues/64)). | The message stays in the queue and comes back after the delay. | Find the handlers that call `release()`. |
-| 2 | The handler gets `null` for a message that is `null` or is not valid JSON ([#18](https://github.com/dusterio/laravel-plain-sqs/issues/18)). `pushRaw` changes text that is not valid JSON to `null`. | `Job.Data` returns `ErrInvalidBody`. `PushRaw` returns an error. | Use `Job.OriginalBody` if you need the text. |
+| 2 | The handler gets `null` for a message that is `null` or is not valid JSON ([#18](https://github.com/dusterio/laravel-plain-sqs/issues/18)). `pushRaw` changes text that is not valid JSON to `null`. | The job fails, and `failed_jobs` keeps the text. `PushRaw` returns an error. | Nothing. |
 | 3 | An empty `key` or `secret` does not work ([#68](https://github.com/dusterio/laravel-plain-sqs/pull/68)). | `Connect` uses the default AWS credential chain. | Nothing. |
 | 4 | An AWS SDK from before November 2023 sends requests to the host in `prefix` ([aws-sdk-php #2823](https://github.com/aws/aws-sdk-php/pull/2823)). | The SDK sends requests to the AWS endpoint of the region. | For a VPC endpoint or a local SQS, set `Endpoint`. |
 
 These things can look like errors, but they are the same in PHP and Go:
 
-- If a message has the key `data`, the handler gets only its value ([#56](https://github.com/dusterio/laravel-plain-sqs/issues/56)). A failed message also has only this value when you send it again. In Go, `job.OriginalBody()` has the full message.
+- If a message has the key `data`, the handler gets only its value ([#56](https://github.com/dusterio/laravel-plain-sqs/issues/56)). A failed message also has only this value when you send it again.
 - If the data also has the key `data`, a failed message loses one more layer when you send it again.
 - The README of the PHP package shows `"job":"App\\Jobs\\HandlerJob@handle"` in a message. The code sends the class name without `@handle` ([#31](https://github.com/dusterio/laravel-plain-sqs/issues/31)).
 

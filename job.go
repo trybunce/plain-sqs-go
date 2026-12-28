@@ -2,87 +2,112 @@ package plainsqs
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/aws/aws-sdk-go-v2/service/sqs/types"
+	"github.com/aws/smithy-go"
+	"go.laravel.com/queue"
 )
 
-// Job is a message that Pop received. It is not safe for concurrent use.
-type Job struct {
+// maxHidden is the longest time that SQS hides a message after its delivery: 12
+// hours. The 2 seconds are for the time between SQS and this computer.
+const maxHidden = 12*time.Hour - 2*time.Second
+
+// job is a message that a worker reserved.
+type job struct {
 	client   SQSAPI
 	queueURL string
-	handler  string
+	queue    string
 	message  types.Message
+	received time.Time
 	attempts int
-	data     json.RawMessage
-	dataErr  error
-	rawBody  []byte
+	payload  []byte
 }
 
-func newJob(client SQSAPI, queueURL, handler string, message types.Message) (*Job, error) {
-	job := &Job{client: client, queueURL: queueURL, handler: handler, message: message}
+func newJob(client SQSAPI, queueURL, name, handler string, message types.Message) (*job, error) {
+	j := &job{client: client, queueURL: queueURL, queue: name, message: message, received: time.Now()}
 
 	var err error
-	if job.attempts, err = strconv.Atoi(message.Attributes["ApproximateReceiveCount"]); err != nil {
-		return nil, fmt.Errorf("plainsqs: message %s has no ApproximateReceiveCount: %w", job.ID(), err)
+	if j.attempts, err = strconv.Atoi(message.Attributes["ApproximateReceiveCount"]); err != nil {
+		return nil, fmt.Errorf("plainsqs: message %s has no ApproximateReceiveCount: %w", j.id(), err)
 	}
-	job.data, job.dataErr = handlerData(job.OriginalBody())
-	job.rawBody, err = encode(envelope{Job: handler + "@handle", Data: job.data, UUID: job.ID()})
+	sent, err := strconv.ParseInt(message.Attributes["SentTimestamp"], 10, 64)
 	if err != nil {
-		return nil, fmt.Errorf("plainsqs: encode message %s: %w", job.ID(), err)
+		return nil, fmt.Errorf("plainsqs: message %s has no SentTimestamp: %w", j.id(), err)
 	}
-	return job, nil
+
+	body := aws.ToString(message.Body)
+	data := handlerData(body)
+	if data == nil {
+		j.payload = []byte(body)
+		return j, nil
+	}
+	j.payload, err = encode(queuedJob{
+		Version:      payloadVersion,
+		ID:           j.id(),
+		Job:          handler,
+		Data:         data,
+		DispatchedAt: sent / 1000,
+		Group:        message.Attributes["MessageGroupId"],
+	})
+	if err != nil {
+		return nil, fmt.Errorf("plainsqs: encode message %s: %w", j.id(), err)
+	}
+	return j, nil
 }
 
-// ID returns the SQS message ID. It is also the uuid in RawBody.
-func (j *Job) ID() string { return aws.ToString(j.message.MessageId) }
+func (j *job) id() string { return aws.ToString(j.message.MessageId) }
 
-// QueueURL returns the URL of the queue that the message came from.
-func (j *Job) QueueURL() string { return j.queueURL }
+func (j *job) Queue() string   { return j.queue }
+func (j *job) Payload() []byte { return j.payload }
+func (j *job) Attempts() int   { return j.attempts }
 
-// Attempts returns the number of times that SQS delivered the message.
-func (j *Job) Attempts() int { return j.attempts }
+func (j *job) Renew(ctx context.Context) (bool, error) {
+	return j.hide(ctx, queue.Lease)
+}
 
-// Data returns the JSON that the handler gets: the value of the key "data" if
-// it is set, or the full body. The error is ErrInvalidBody.
-func (j *Job) Data() (json.RawMessage, error) { return j.data, j.dataErr }
+func (j *job) Release(ctx context.Context, delay time.Duration) (bool, error) {
+	return j.hide(ctx, min(delay, maxHidden-time.Since(j.received)))
+}
 
-// RawBody returns the same JSON as getRawBody() in PHP:
-// {"job": "<handler>@handle", "data": ..., "uuid": "<message ID>"}.
-// Laravel keeps this text in failed_jobs, and PushRaw can send it again.
-func (j *Job) RawBody() []byte { return j.rawBody }
-
-// OriginalBody returns the message body as SQS delivered it.
-func (j *Job) OriginalBody() string { return aws.ToString(j.message.Body) }
-
-// Delete removes the message from the queue.
-func (j *Job) Delete(ctx context.Context) error {
+func (j *job) Delete(ctx context.Context) (bool, error) {
 	_, err := j.client.DeleteMessage(ctx, &sqs.DeleteMessageInput{
 		QueueUrl:      &j.queueURL,
 		ReceiptHandle: j.message.ReceiptHandle,
 	})
-	if err != nil {
-		return fmt.Errorf("plainsqs: delete message %s: %w", j.ID(), err)
-	}
-	return nil
+	return j.held(err)
 }
 
-// Release makes the message available again after the delay. SQS returns an error
-// if the delay ends more than 12 hours after the delivery. The next delivery is a
-// new attempt.
-func (j *Job) Release(ctx context.Context, delay time.Duration) error {
+// hide makes the message available again after the given time.
+func (j *job) hide(ctx context.Context, d time.Duration) (bool, error) {
 	_, err := j.client.ChangeMessageVisibility(ctx, &sqs.ChangeMessageVisibilityInput{
 		QueueUrl:          &j.queueURL,
 		ReceiptHandle:     j.message.ReceiptHandle,
-		VisibilityTimeout: seconds(delay),
+		VisibilityTimeout: seconds(d),
 	})
-	if err != nil {
-		return fmt.Errorf("plainsqs: release message %s: %w", j.ID(), err)
+	return j.held(err)
+}
+
+// held reports whether the worker still had the message when SQS returned err.
+func (j *job) held(err error) (bool, error) {
+	if err == nil {
+		return true, nil
 	}
-	return nil
+	if api, ok := errors.AsType[smithy.APIError](err); ok {
+		switch api.ErrorCode() {
+		case "ReceiptHandleIsInvalid", "MessageNotInflight", "AWS.SimpleQueueService.MessageNotInflight":
+			return false, nil
+		case "InvalidParameterValue": // SQS also returns this code for other parameters
+			if strings.Contains(api.ErrorMessage(), "ReceiptHandle") {
+				return false, nil
+			}
+		}
+	}
+	return false, fmt.Errorf("plainsqs: message %s: %w", j.id(), err)
 }

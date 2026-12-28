@@ -3,18 +3,25 @@ package plainsqs
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
-	"fmt"
 )
 
-// ErrInvalidBody means that a message body is null or is not valid JSON.
-var ErrInvalidBody = errors.New("plainsqs: message body is null or is not valid JSON")
-
-// envelope is the layer that the PHP package puts around the data.
+// envelope is the default message format of the PHP package.
 type envelope struct {
 	Job  string          `json:"job"`
 	Data json.RawMessage `json:"data"`
-	UUID string          `json:"uuid,omitempty"`
+}
+
+// payloadVersion is the version of the format of queuedJob.
+const payloadVersion = 1
+
+// queuedJob is a job as Laravel Go keeps it in a queue.
+type queuedJob struct {
+	Version      int             `json:"version"`
+	ID           string          `json:"id"`
+	Job          string          `json:"job"`
+	Data         json.RawMessage `json:"data"`
+	DispatchedAt int64           `json:"dispatched_at"` // Unix time in seconds
+	Group        string          `json:"group,omitempty"`
 }
 
 // encode is json.Marshal without HTML escapes. PHP does not escape <, > and &.
@@ -53,18 +60,16 @@ func unwrap(payload json.RawMessage) json.RawMessage {
 	return payload
 }
 
-// handlerData returns the part of a message body that the handler gets: the
-// value of "data" if it is set, or the full body.
-func handlerData(body string) (json.RawMessage, error) {
+// handlerData returns the part of a message body that the job gets: the value of
+// "data" if it is set, or the full body. It returns nil if the body is null or is
+// not valid JSON.
+func handlerData(body string) json.RawMessage {
 	var full json.RawMessage
-	if err := json.Unmarshal([]byte(body), &full); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidBody, err)
-	}
-	if !isset(full) {
-		return nil, ErrInvalidBody
+	if err := json.Unmarshal([]byte(body), &full); err != nil || !isset(full) {
+		return nil
 	}
 	if data := fields(full)["data"]; isset(data) {
-		return data, nil
+		return data
 	}
-	return full, nil
+	return full
 }

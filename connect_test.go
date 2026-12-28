@@ -3,6 +3,7 @@ package plainsqs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	"github.com/aws/smithy-go"
 )
 
 // startSQS starts an HTTP server with the JSON protocol of SQS, so a test can
@@ -49,12 +51,13 @@ func serve[In, Out any](w http.ResponseWriter, r *http.Request, call func(contex
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	w.Header().Set("Content-Type", "application/x-amz-json-1.0")
 	out, err := call(r.Context(), &in)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if api, ok := errors.AsType[smithy.APIError](err); ok {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"__type": "com.amazonaws.sqs#" + api.ErrorCode(), "message": api.ErrorMessage()})
 		return
 	}
-	w.Header().Set("Content-Type", "application/x-amz-json-1.0")
 	json.NewEncoder(w).Encode(out)
 }
 
@@ -161,19 +164,26 @@ func TestConnectOperations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	job := pop(t, driver, "")
-	if job.ID() != id || string(job.data) != `{"html":"<b>é</b>"}` || job.Attempts() != 1 {
-		t.Errorf("got message %s with data %s and %d attempts", job.ID(), job.data, job.Attempts())
+	job := reserve(t, driver, "updates")
+	payload := fields(job.Payload())
+	if string(payload["id"]) != `"`+id+`"` || string(payload["data"]) != `{"html":"<b>é</b>"}` || job.Attempts() != 1 {
+		t.Errorf("got the payload %s and %d attempts", job.Payload(), job.Attempts())
 	}
-	if err := job.Release(t.Context(), 0); err != nil {
-		t.Fatal(err)
+	if held, err := job.Release(t.Context(), 0); !held || err != nil {
+		t.Errorf("Release: got %t and %v, want true", held, err)
 	}
-	job = pop(t, driver, "")
+	if held, err := job.Renew(t.Context()); held || err != nil {
+		t.Errorf("Renew after Release: got %t and %v, want false", held, err)
+	}
+	job = reserve(t, driver, "updates")
 	if job.Attempts() != 2 {
 		t.Errorf("got %d attempts, want 2", job.Attempts())
 	}
-	if err := job.Delete(t.Context()); err != nil {
-		t.Fatal(err)
+	if held, err := job.Renew(t.Context()); !held || err != nil {
+		t.Errorf("Renew: got %t and %v, want true", held, err)
+	}
+	if held, err := job.Delete(t.Context()); !held || err != nil {
+		t.Errorf("Delete: got %t and %v, want true", held, err)
 	}
 	if _, err := driver.Dispatch(t.Context(), DispatcherJob{Delay: time.Minute}); err != nil {
 		t.Fatal(err)

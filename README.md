@@ -43,21 +43,9 @@ if _, err := driver.Dispatch(ctx, plainsqs.DispatcherJob{Data: song, Plain: true
 
 ## Receive messages
 
-`Handlers` maps a queue name to a handler name. All other queues use `DefaultHandler`.
+`Handlers` maps a queue name to a job name. All other queues use `DefaultHandler`.
 
-`Pop` receives one message. The job is nil if the queue is empty.
-
-```go
-job, err := driver.Pop(ctx, "music")
-if err != nil || job == nil {
-	return err
-}
-data, err := job.Data()
-```
-
-`Data` returns the value of the key `data`. If the message has no such key, or if its value is `null`, it returns the full message.
-
-The package has no worker.
+`Reserve` gives a message to the worker of [Laravel Go](https://laravel.com/go/docs) as a job. The data of the job is the value of the key `data`. If the message has no such key, or if its value is `null`, the data is the full message.
 
 ## Test
 

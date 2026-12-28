@@ -126,8 +126,8 @@ func (job DispatcherJob) body(defaultHandler string) (string, error) {
 }
 
 // PushRaw sends JSON text to a queue. Use it to send a failed message again: it
-// removes the layer that Job.RawBody adds. The queue is a name, a full URL, or
-// "" for the default queue.
+// removes the layer that Reserve adds. The queue is a name, a full URL, or "" for
+// the default queue.
 //
 // For a FIFO queue, use Dispatch with Plain and MessageGroupID.
 func (d *Driver) PushRaw(ctx context.Context, payload []byte, queue string) (messageID string, err error) {
@@ -137,19 +137,40 @@ func (d *Driver) PushRaw(ctx context.Context, payload []byte, queue string) (mes
 	return d.Dispatch(ctx, DispatcherJob{Data: json.RawMessage(payload), Plain: true, Queue: queue})
 }
 
-// Pop receives one message. The job is nil if SQS returns no message. The
-// queue is a name, a full URL, or "" for the default queue.
+// Reserve receives a message from the first queue that has one. It returns nil if
+// all queues are empty. Each queue is a name or a full URL.
 //
-// The attributes of the queue control the wait time and the visibility timeout.
-func (d *Driver) Pop(ctx context.Context, queue string) (*Job, error) {
-	url, err := d.cfg.queueURL(queue)
+// The worker gets the message as a job of Laravel Go. The name of the job is the
+// handler of the queue. The data of the job is the value of the key "data" if it
+// is set, or the full message. The ID of the job is the SQS message ID.
+//
+// If the message is null or is not valid JSON, the worker gets the text as it is.
+// Laravel Go cannot read it, so the job fails, and failed_jobs keeps the text.
+func (d *Driver) Reserve(ctx context.Context, queues []string) (queue.Reserved, error) {
+	for _, name := range queues {
+		job, err := d.receive(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		if job != nil {
+			return job, nil
+		}
+	}
+	return nil, nil
+}
+
+func (d *Driver) receive(ctx context.Context, name string) (*job, error) {
+	url, err := d.cfg.queueURL(name)
 	if err != nil {
 		return nil, err
 	}
 	output, err := d.client.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{
-		QueueUrl: &url,
+		QueueUrl:          &url,
+		VisibilityTimeout: seconds(queue.Lease),
 		MessageSystemAttributeNames: []types.MessageSystemAttributeName{
 			types.MessageSystemAttributeNameApproximateReceiveCount,
+			types.MessageSystemAttributeNameSentTimestamp,
+			types.MessageSystemAttributeNameMessageGroupId,
 		},
 	})
 	if err != nil {
@@ -158,7 +179,7 @@ func (d *Driver) Pop(ctx context.Context, queue string) (*Job, error) {
 	if len(output.Messages) == 0 {
 		return nil, nil
 	}
-	return newJob(d.client, url, d.cfg.handlerName(url), output.Messages[0])
+	return newJob(d.client, url, name, d.cfg.handlerName(url), output.Messages[0])
 }
 
 // Sizes returns the approximate numbers of messages in a queue.

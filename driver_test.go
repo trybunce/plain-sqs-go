@@ -179,7 +179,7 @@ func newFilledDriver(t *testing.T, client *fakeSQS) *Driver {
 	t.Helper()
 	driver := newTestDriver(t, client)
 	client.send(t, "updates", `{}`)
-	pop(t, driver, "updates")
+	reserve(t, driver, "updates")
 	client.send(t, "updates", `{}`)
 	if _, err := driver.Dispatch(t.Context(), DispatcherJob{Delay: time.Minute}); err != nil {
 		t.Fatal(err)

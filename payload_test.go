@@ -2,7 +2,6 @@ package plainsqs
 
 import (
 	"encoding/json"
-	"errors"
 	"testing"
 )
 
@@ -26,11 +25,7 @@ func TestHandlerData(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			got, err := handlerData(test.body)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if string(got) != test.want {
+			if got := handlerData(test.body); string(got) != test.want {
 				t.Errorf("got %s, want %s", got, test.want)
 			}
 		})
@@ -39,21 +34,15 @@ func TestHandlerData(t *testing.T) {
 
 func TestHandlerDataInvalidBody(t *testing.T) {
 	for _, body := range []string{"null", " null ", "", "hello", `{"a":`, `{"a":1} x`} {
-		t.Run(body, func(t *testing.T) {
-			got, err := handlerData(body)
-			if !errors.Is(err, ErrInvalidBody) {
-				t.Errorf("got error %v, want ErrInvalidBody", err)
-			}
-			if got != nil {
-				t.Errorf("got data %s, want nil", got)
-			}
-		})
+		if got := handlerData(body); got != nil {
+			t.Errorf("body %q: got %s, want nil", body, got)
+		}
 	}
 }
 
 func TestUnwrap(t *testing.T) {
 	tests := []struct{ name, payload, want string }{
-		{"raw body of a failed job", `{"job":"H@handle","data":{"a":1},"uuid":"u"}`, `{"a":1}`},
+		{"failed job of PHP", `{"job":"H@handle","data":{"a":1},"uuid":"u"}`, `{"a":1}`},
 		{"only one layer", `{"job":"H","data":{"job":"x","data":5}}`, `{"job":"x","data":5}`},
 		{"data is false", `{"job":"H","data":false}`, `false`},
 		{"data is null", `{"job":"H","data":null}`, `{"job":"H","data":null}`},
@@ -81,7 +70,7 @@ func TestEncode(t *testing.T) {
 		{"no HTML escapes", map[string]string{"html": "<b>&</b>"}, `{"html":"<b>&</b>"}`},
 		{"no HTML escapes in raw JSON", json.RawMessage(`{"html":"<b>&</b>"}`), `{"html":"<b>&</b>"}`},
 		{"message to send", envelope{Job: `App\Jobs\HandlerJob`, Data: json.RawMessage(`{"a":1}`)}, `{"job":"App\\Jobs\\HandlerJob","data":{"a":1}}`},
-		{"raw body without data", envelope{Job: "H@handle", UUID: "id-1"}, `{"job":"H@handle","data":null,"uuid":"id-1"}`},
+		{"message without data", envelope{Job: "H"}, `{"job":"H","data":null}`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
