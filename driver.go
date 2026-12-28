@@ -1,4 +1,16 @@
-// Package plainsqs sends and receives plain JSON messages with Amazon SQS.
+// Package plainsqs is a queue driver for Laravel Go that reads and sends plain JSON
+// messages with Amazon SQS. Add it in the function Register of your
+// laravel.Options:
+//
+//	driver, err := plainsqs.Connect(context.Background(), plainsqs.Config{
+//		Prefix:         "https://sqs.eu-west-1.amazonaws.com/123456789012",
+//		Handlers:       map[string]string{"music": "MusicJob"},
+//		DefaultHandler: "UpdateJob",
+//	})
+//	if err != nil {
+//		return err
+//	}
+//	app.QueueConnection("sqs-plain", queue.Connection{Driver: driver, Queue: "updates"})
 //
 // It is a Go port of the PHP package dusterio/laravel-plain-sqs. PHP and Go
 // applications can use the same queues at the same time.
@@ -45,6 +57,9 @@ type Driver struct {
 
 // New returns a Driver that uses your SQS client. Give the client an HTTP
 // timeout, because a call with no answer does not stop without it.
+//
+// New returns an error if this version of Laravel Go cannot read the jobs of the
+// driver, because its worker would delete each message.
 func New(client SQSAPI, cfg Config) (*Driver, error) {
 	if cfg.DefaultHandler == "" {
 		return nil, errors.New("plainsqs: Config.DefaultHandler is empty")
@@ -57,12 +72,12 @@ func New(client SQSAPI, cfg Config) (*Driver, error) {
 	return &Driver{client: client, cfg: cfg}, nil
 }
 
-// DispatcherJob is a message to send.
+// DispatcherJob is a message for Dispatch.
 type DispatcherJob struct {
 	// Data is the value to send. The package encodes it with encoding/json.
 	// Use json.RawMessage for data that is JSON text.
 	//
-	// A nil slice or map is null in JSON, and the handler then gets the full
+	// A nil slice or map is null in JSON, and the receiver then gets the full
 	// message. Send an empty slice or map.
 	Data any
 
@@ -89,7 +104,8 @@ type DispatcherJob struct {
 	DeduplicationID string
 }
 
-// Dispatch sends a message and returns the message ID.
+// Dispatch sends a message in one of the two formats of the PHP package, and
+// returns the SQS message ID.
 func (d *Driver) Dispatch(ctx context.Context, job DispatcherJob) (messageID string, err error) {
 	url, err := d.cfg.queueURL(job.Queue)
 	if err != nil {
@@ -136,13 +152,12 @@ func (d *Driver) send(ctx context.Context, url, body string, options DispatcherJ
 	return aws.ToString(output.MessageId), nil
 }
 
-// Push sends a job of Laravel Go as a plain message: only the data of the job. The
-// receiver finds the name of the job from the queue. A failed job of the PHP
-// package has the same result. If the payload is not a job, Push sends the full
-// payload.
+// Push sends a job of Laravel Go as a plain message: only the data of the job. You
+// can also give it the payload of a failed job of the PHP package. If the payload is
+// not a job, Push sends the full payload.
 //
 // Push returns an error for a chain, a batch, a unique job and a debounced job,
-// because a plain message cannot keep them.
+// because the receiver could not complete them.
 func (d *Driver) Push(ctx context.Context, name string, payload []byte, delay time.Duration) error {
 	url, err := d.cfg.queueURL(name)
 	if err != nil {

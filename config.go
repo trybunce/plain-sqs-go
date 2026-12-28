@@ -25,13 +25,15 @@ type Config struct {
 	// https://sqs.eu-west-1.amazonaws.com/123456789012.
 	Prefix string
 
-	// Queue is the default queue: a name or a full URL.
+	// Queue is the default queue of Dispatch: a name or a full URL. Laravel Go does
+	// not use it. Its default queue is in queue.Connection.
 	Queue string
 
-	// Handlers maps a queue name to a handler name.
+	// Handlers maps a queue name to a job name. The method JobName of the job
+	// returns this name.
 	Handlers map[string]string
 
-	// DefaultHandler is the handler name for a queue that is not in Handlers.
+	// DefaultHandler is the job name for a queue that is not in Handlers.
 	DefaultHandler string
 }
 
@@ -53,7 +55,7 @@ func (c Config) queueURL(queue string) (string, error) {
 	return strings.TrimRight(c.Prefix, "/") + "/" + queue, nil
 }
 
-// handlerName returns the name of the handler for a queue URL.
+// handlerName returns the job name for a queue URL.
 func (c Config) handlerName(url string) string {
 	if handler, ok := c.Handlers[queueName(url)]; ok {
 		return handler

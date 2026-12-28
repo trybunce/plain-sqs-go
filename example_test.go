@@ -13,7 +13,7 @@ var config = plainsqs.Config{
 	Prefix:         "https://sqs.eu-west-1.amazonaws.com/123456789012",
 	Queue:          "updates",
 	Handlers:       map[string]string{"music": "MusicJob"},
-	DefaultHandler: `App\Jobs\HandlerJob`,
+	DefaultHandler: "UpdateJob",
 }
 
 func ExampleDriver_Dispatch() {
@@ -24,7 +24,7 @@ func ExampleDriver_Dispatch() {
 	}
 	song := map[string]any{"music": "Sail", "time": 259}
 
-	// {"job":"App\\Jobs\\HandlerJob","data":{"music":"Sail","time":259}}
+	// {"job":"UpdateJob","data":{"music":"Sail","time":259}}
 	if _, err := driver.Dispatch(ctx, plainsqs.DispatcherJob{Data: song}); err != nil {
 		log.Fatal(err)
 	}
