@@ -51,10 +51,21 @@ func isset(value json.RawMessage) bool {
 	return len(value) > 0 && string(value) != "null"
 }
 
-// unwrap returns the data of an envelope. Other JSON stays the same.
+// text returns a JSON string as Go text, or "" for other JSON.
+func text(value json.RawMessage) string {
+	var s string
+	_ = json.Unmarshal(value, &s)
+	return s
+}
+
+// isJob reports whether a JSON object is a job of Laravel or of Laravel Go.
+func isJob(object map[string]json.RawMessage) bool {
+	return isset(object["job"]) && isset(object["data"])
+}
+
+// unwrap returns the data of a job. Other JSON stays the same.
 func unwrap(payload json.RawMessage) json.RawMessage {
-	object := fields(payload)
-	if isset(object["job"]) && isset(object["data"]) {
+	if object := fields(payload); isJob(object) {
 		return object["data"]
 	}
 	return payload

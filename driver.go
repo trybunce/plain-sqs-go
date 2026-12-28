@@ -5,16 +5,15 @@
 package plainsqs
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"math"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -33,7 +32,12 @@ type SQSAPI interface {
 	PurgeQueue(context.Context, *sqs.PurgeQueueInput, ...func(*sqs.Options)) (*sqs.PurgeQueueOutput, error)
 }
 
-// Driver is a connection to SQS. It is safe for concurrent use.
+var (
+	_ queue.Driver = (*Driver)(nil)
+	_ queue.Sizer  = (*Driver)(nil)
+)
+
+// Driver is a queue driver for Laravel Go. It is safe for concurrent use.
 type Driver struct {
 	client SQSAPI
 	cfg    Config
@@ -73,8 +77,8 @@ type DispatcherJob struct {
 	// minutes. SQS does not permit it for a FIFO queue, and then it has no effect.
 	Delay time.Duration
 
-	// MessageGroupID is necessary for a FIFO queue. For a standard queue it is
-	// optional.
+	// MessageGroupID is the message group. The default for a FIFO queue is the
+	// queue name, so SQS delivers its messages one after the other.
 	MessageGroupID string
 
 	// DeduplicationID is only for a FIFO queue. The default is a random ID, so
@@ -92,25 +96,10 @@ func (d *Driver) Dispatch(ctx context.Context, job DispatcherJob) (messageID str
 	if err != nil {
 		return "", fmt.Errorf("plainsqs: encode message: %w", err)
 	}
-
-	input := &sqs.SendMessageInput{QueueUrl: &url, MessageBody: &body}
-	if job.MessageGroupID != "" {
-		input.MessageGroupId = &job.MessageGroupID
+	if isFIFO(url) {
+		job.Delay = 0
 	}
-	if strings.HasSuffix(url, ".fifo") {
-		if job.DeduplicationID == "" {
-			job.DeduplicationID = rand.Text()
-		}
-		input.MessageDeduplicationId = &job.DeduplicationID
-	} else {
-		input.DelaySeconds = seconds(job.Delay)
-	}
-
-	output, err := d.client.SendMessage(ctx, input)
-	if err != nil {
-		return "", fmt.Errorf("plainsqs: send message to %s: %w", url, err)
-	}
-	return aws.ToString(output.MessageId), nil
+	return d.send(ctx, url, body, job)
 }
 
 func (job DispatcherJob) body(defaultHandler string) (string, error) {
@@ -125,16 +114,50 @@ func (job DispatcherJob) body(defaultHandler string) (string, error) {
 	return string(message), err
 }
 
-// PushRaw sends JSON text to a queue. Use it to send a failed message again: it
-// removes the layer that Reserve adds. The queue is a name, a full URL, or "" for
-// the default queue.
-//
-// For a FIFO queue, use Dispatch with Plain and MessageGroupID.
-func (d *Driver) PushRaw(ctx context.Context, payload []byte, queue string) (messageID string, err error) {
-	if !json.Valid(payload) {
-		return "", errors.New("plainsqs: payload is not valid JSON")
+// send uses only the delay, the message group and the deduplication ID of the
+// options.
+func (d *Driver) send(ctx context.Context, url, body string, options DispatcherJob) (messageID string, err error) {
+	input := &sqs.SendMessageInput{QueueUrl: &url, MessageBody: &body, DelaySeconds: seconds(options.Delay)}
+	if isFIFO(url) {
+		options.MessageGroupID = cmp.Or(options.MessageGroupID, queueName(url))
+		options.DeduplicationID = cmp.Or(options.DeduplicationID, rand.Text())
+		input.MessageDeduplicationId = &options.DeduplicationID
 	}
-	return d.Dispatch(ctx, DispatcherJob{Data: json.RawMessage(payload), Plain: true, Queue: queue})
+	if options.MessageGroupID != "" {
+		input.MessageGroupId = &options.MessageGroupID
+	}
+	output, err := d.client.SendMessage(ctx, input)
+	if err != nil {
+		return "", fmt.Errorf("plainsqs: send message to %s: %w", url, err)
+	}
+	return aws.ToString(output.MessageId), nil
+}
+
+// Push sends a job of Laravel Go as a plain message: only the data of the job. The
+// receiver finds the name of the job from the queue. A failed job of the PHP
+// package has the same result. If the payload is not a job, Push sends the full
+// payload.
+//
+// Push returns an error for a chain, a batch, a unique job and a debounced job,
+// because a plain message cannot keep them.
+func (d *Driver) Push(ctx context.Context, name string, payload []byte, delay time.Duration) error {
+	url, err := d.cfg.queueURL(name)
+	if err != nil {
+		return err
+	}
+	options := DispatcherJob{Delay: delay}
+	if job := fields(payload); isJob(job) {
+		for _, key := range []string{"chain", "batch", "unique", "debounce_id"} {
+			if isset(job[key]) {
+				return fmt.Errorf("plainsqs: the job %s has the key %q, and a plain message cannot keep it", job["job"], key)
+			}
+		}
+		options.MessageGroupID = text(job["group"])
+		options.DeduplicationID = text(job["deduplication_id"])
+		payload = job["data"]
+	}
+	_, err = d.send(ctx, url, string(payload), options)
+	return err
 }
 
 // Reserve receives a message from the first queue that has one. It returns nil if

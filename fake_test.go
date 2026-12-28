@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -46,6 +47,9 @@ func (f *fakeSQS) SendMessage(ctx context.Context, in *sqs.SendMessageInput, _ .
 	defer f.mu.Unlock()
 	if err := cmp.Or(ctx.Err(), f.errs["SendMessage"]); err != nil {
 		return nil, err
+	}
+	if in.DelaySeconds > 15*60 || in.DelaySeconds > 0 && strings.HasSuffix(*in.QueueUrl, ".fifo") {
+		return nil, invalidParameter(fmt.Sprintf("Value %d for parameter DelaySeconds is invalid.", in.DelaySeconds))
 	}
 	f.nextID++
 	id := fmt.Sprintf("id-%d", f.nextID)

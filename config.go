@@ -55,9 +55,12 @@ func (c Config) queueURL(queue string) (string, error) {
 
 // handlerName returns the name of the handler for a queue URL.
 func (c Config) handlerName(url string) string {
-	name := url[strings.LastIndex(url, "/")+1:]
-	if handler, ok := c.Handlers[name]; ok {
+	if handler, ok := c.Handlers[queueName(url)]; ok {
 		return handler
 	}
 	return c.DefaultHandler
 }
+
+func queueName(url string) string { return url[strings.LastIndex(url, "/")+1:] }
+
+func isFIFO(url string) bool { return strings.HasSuffix(url, ".fifo") }

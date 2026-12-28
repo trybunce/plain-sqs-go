@@ -6,7 +6,7 @@ This package is a port of [dusterio/laravel-plain-sqs](https://github.com/duster
 
 - The JSON of default messages, plain messages and failed messages. Go does not escape `/` and letters such as `é`, so the text can be different, but the JSON value is the same.
 - The queue URLs, and the handler for each queue name.
-- The payload of a failed message. `PushRaw` can use the rows that PHP adds to `failed_jobs` for this connection.
+- The data of a failed message. `Push` can send the rows that PHP adds to `failed_jobs` for this connection.
 
 ## Config
 
@@ -37,7 +37,7 @@ This package is a port of [dusterio/laravel-plain-sqs](https://github.com/duster
 | `delay(60)` | `DispatcherJob.Delay` |
 | `onGroup('artist-7')` | `DispatcherJob.MessageGroupID` |
 | `withDeduplicator(...)` | `DispatcherJob.DeduplicationID` |
-| `Queue::pushRaw($json, 'music')` | `driver.PushRaw(ctx, json, "music")` |
+| `Queue::pushRaw($json, 'music')` | `driver.Push(ctx, "music", json, 0)` |
 | `Queue::size('music')` | `driver.Sizes(ctx, "music")`, then `Total()` |
 | `queue:clear` | `driver.Clear(ctx, "music")` |
 | `$job->release(10)` | `return queue.Release(10*time.Second)` |
@@ -51,7 +51,7 @@ This package is a port of [dusterio/laravel-plain-sqs](https://github.com/duster
 | | PHP | Go | What you must do |
 |---|---|---|---|
 | 1 | If a handler calls `release()` and returns, the package deletes the message ([#64](https://github.com/dusterio/laravel-plain-sqs/issues/64)). | The message stays in the queue and comes back after the delay. | Find the handlers that call `release()`. |
-| 2 | The handler gets `null` for a message that is `null` or is not valid JSON ([#18](https://github.com/dusterio/laravel-plain-sqs/issues/18)). `pushRaw` changes text that is not valid JSON to `null`. | The job fails, and `failed_jobs` keeps the text. `PushRaw` returns an error. | Nothing. |
+| 2 | The handler gets `null` for a message that is `null` or is not valid JSON ([#18](https://github.com/dusterio/laravel-plain-sqs/issues/18)). `pushRaw` changes text that is not valid JSON to `null`. | The job fails, and `failed_jobs` keeps the text. `Push` sends the text as it is. | Nothing. |
 | 3 | An empty `key` or `secret` does not work ([#68](https://github.com/dusterio/laravel-plain-sqs/pull/68)). | `Connect` uses the default AWS credential chain. | Nothing. |
 | 4 | An AWS SDK from before November 2023 sends requests to the host in `prefix` ([aws-sdk-php #2823](https://github.com/aws/aws-sdk-php/pull/2823)). | The SDK sends requests to the AWS endpoint of the region. | For a VPC endpoint or a local SQS, set `Endpoint`. |
 
@@ -74,7 +74,7 @@ These things can look like errors, but they are the same in PHP and Go:
 | Laravel | Use this in Go |
 |---|---|
 | Serialized job classes (`ShouldQueue` jobs that are not a `DispatcherJob`) | Go cannot run them. The handler gets the keys `commandName` and `command`. |
-| `Queue::push('Class@method', $data)` | `DispatcherJob{Data: data, Plain: true}`. For a FIFO queue, also set `MessageGroupID`. PHP uses the queue name. |
+| `Queue::push('Class@method', $data)` | `DispatcherJob{Data: data, Plain: true}`. |
 | A deduplicator that returns an empty ID, for content-based deduplication | Set `DeduplicationID` to a hash of the data. |
 | `Queue::bulk()` | Call `Dispatch` in a loop. |
 | `afterCommit()` | Call `Dispatch` after the commit. |

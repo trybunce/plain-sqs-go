@@ -200,28 +200,3 @@ func TestLostReservation(t *testing.T) {
 		})
 	}
 }
-
-// A failed message that is sent again must give the job the same data.
-func TestPushRawOfPayload(t *testing.T) {
-	tests := []struct{ name, body, want string }{
-		{"plain message", `{"a":1}`, `{"a":1}`},
-		{"message from Dispatch", `{"job":"H","data":{"a":1}}`, `{"a":1}`},
-		{"other keys next to data", `{"event":"e","data":{"a":1}}`, `{"a":1}`},
-		// As in PHP, data that has its own data key loses one more layer.
-		{"data in data", `{"data":{"data":{"a":1}}}`, `{"a":1}`},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			client := &fakeSQS{}
-			client.send(t, "updates", test.body)
-			driver := newTestDriver(t, client)
-
-			if _, err := driver.PushRaw(t.Context(), reserve(t, driver, "updates").Payload(), "updates"); err != nil {
-				t.Fatal(err)
-			}
-			if got := string(fields(reserve(t, driver, "updates").Payload())["data"]); got != test.want {
-				t.Errorf("got %s, want %s", got, test.want)
-			}
-		})
-	}
-}

@@ -138,38 +138,24 @@ func TestDispatchErrors(t *testing.T) {
 	}
 }
 
-func TestPushRaw(t *testing.T) {
+func TestPush(t *testing.T) {
 	tests := []struct{ name, payload, want string }{
-		{"raw body of a failed job", `{"job":"H@handle","data":{"a":1},"uuid":"id-1"}`, `{"a":1}`},
-		{"plain JSON", `{"a":1}`, `{"a":1}`},
-		{"failed job without data", `{"job":"H@handle","data":null,"uuid":"id-1"}`, `{"job":"H@handle","data":null,"uuid":"id-1"}`},
+		{"failed job of PHP", `{"job":"H@handle","data":{"a":1},"uuid":"id-1"}`, `{"a":1}`},
+		{"failed job of PHP without data", `{"job":"H@handle","data":null,"uuid":"id-1"}`, `{"job":"H@handle","data":null,"uuid":"id-1"}`},
+		{"other JSON", `{"a":1,"group":"g","batch":2}`, `{"a":1,"group":"g","batch":2}`},
+		{"text", `<xml/>`, `<xml/>`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			client := &fakeSQS{}
-			if _, err := newTestDriver(t, client).PushRaw(t.Context(), []byte(test.payload), "music"); err != nil {
+			if err := newTestDriver(t, client).Push(t.Context(), "music", []byte(test.payload), 0); err != nil {
 				t.Fatal(err)
 			}
-			if got := *client.sent[0].MessageBody; got != test.want {
-				t.Errorf("got %s, want %s", got, test.want)
-			}
-			if got := *client.sent[0].QueueUrl; got != testPrefix+"/music" {
-				t.Errorf("got queue %s", got)
+			want := &sqs.SendMessageInput{QueueUrl: aws.String(testPrefix + "/music"), MessageBody: &test.want}
+			if got := client.sent[0]; !reflect.DeepEqual(got, want) {
+				t.Errorf("got %s, want %s", toJSON(got), toJSON(want))
 			}
 		})
-	}
-}
-
-// PHP sends null for invalid JSON, and then the message is lost.
-func TestPushRawInvalidJSON(t *testing.T) {
-	for _, payload := range [][]byte{nil, {}, []byte("{bad")} {
-		client := &fakeSQS{}
-		if _, err := newTestDriver(t, client).PushRaw(t.Context(), payload, ""); err == nil {
-			t.Errorf("payload %q: got no error", payload)
-		}
-		if len(client.sent) != 0 {
-			t.Errorf("payload %q: sent %s", payload, *client.sent[0].MessageBody)
-		}
 	}
 }
 
