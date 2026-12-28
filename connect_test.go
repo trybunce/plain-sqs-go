@@ -15,6 +15,7 @@ import (
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/aws/smithy-go"
+	"go.laravel.com/queue"
 )
 
 // startSQS starts an HTTP server with the JSON protocol of SQS, so a test can
@@ -119,15 +120,18 @@ func TestConnectCredentials(t *testing.T) {
 	}
 }
 
-// Without this timeout, one lost connection can stop a worker forever.
+// SQS waits up to 20 seconds for a message, so a shorter timeout ends this wait. If
+// a renew request gets no answer, a second one needs time before the reservation
+// ends.
 func TestConnectTimeout(t *testing.T) {
 	driver, err := Connect(t.Context(), Config{Region: "eu-west-1", DefaultHandler: "HandlerJob"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	client := driver.client.(*sqs.Client).Options().HTTPClient.(*awshttp.BuildableClient)
-	if got := client.GetTimeout(); got != time.Minute {
-		t.Errorf("got the HTTP timeout %v, want 1m", got)
+	got, longest := client.GetTimeout(), queue.Lease-queue.Heartbeat-10*time.Second
+	if got <= 20*time.Second || got > longest {
+		t.Errorf("got the HTTP timeout %s, want more than 20s and at most %s", got, longest)
 	}
 }
 

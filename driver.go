@@ -56,8 +56,9 @@ type Driver struct {
 	cfg    Config
 }
 
-// New returns a Driver that uses your SQS client. Give the client an HTTP
-// timeout, because a call with no answer does not stop without it.
+// New returns a Driver that uses your SQS client. Give the client an HTTP timeout
+// of 30 seconds. Without it, a request with no answer does not stop, and the worker
+// loses its reservation of the message.
 //
 // New returns an error if this version of Laravel Go cannot read the jobs of the
 // driver, because its worker would delete each message.

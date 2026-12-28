@@ -12,8 +12,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 )
 
-// httpTimeout is the HTTP timeout of the Laravel SQS connector.
-const httpTimeout = 60 * time.Second
+// httpTimeout is longer than the longest wait of SQS for a message, 20 seconds. It
+// is short enough to try Renew again before the reservation of 60 seconds ends.
+const httpTimeout = 30 * time.Second
 
 // Connect makes an SQS client from the config and returns a Driver. If you have
 // an SQS client, use New.
