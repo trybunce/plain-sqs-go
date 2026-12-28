@@ -38,7 +38,7 @@ This package is a port of [dusterio/laravel-plain-sqs](https://github.com/duster
 | `onGroup('artist-7')` | `DispatcherJob.MessageGroupID` |
 | `withDeduplicator(...)` | `DispatcherJob.DeduplicationID` |
 | `Queue::pushRaw($json, 'music')` | `driver.PushRaw(ctx, json, "music")` |
-| `Queue::size('music')` | `driver.Size(ctx, "music")` |
+| `Queue::size('music')` | `driver.Sizes(ctx, "music")`, then `Total()` |
 | `queue:clear` | `driver.Clear(ctx, "music")` |
 | `$job->release(10)` | `job.Release(ctx, 10*time.Second)` |
 | `$job->delete()` | `job.Delete(ctx)` |
@@ -79,4 +79,3 @@ These things can look like errors, but they are the same in PHP and Go:
 | A deduplicator that returns an empty ID, for content-based deduplication | Set `DeduplicationID` to a hash of the data. |
 | `Queue::bulk()` | Call `Dispatch` in a loop. |
 | `afterCommit()` | Call `Dispatch` after the commit. |
-| `Queue::pendingSize()`, `delayedSize()`, `reservedSize()` | Get the queue attributes with the AWS SDK. |

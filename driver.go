@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/aws/aws-sdk-go-v2/service/sqs/types"
+	"go.laravel.com/queue"
 )
 
 // SQSAPI is the part of *sqs.Client that this package uses.
@@ -159,48 +161,48 @@ func (d *Driver) Pop(ctx context.Context, queue string) (*Job, error) {
 	return newJob(d.client, url, d.cfg.handlerName(url), output.Messages[0])
 }
 
-// Size returns the approximate number of messages in a queue. It includes the
-// messages that have a delay and the messages that a worker has now.
-func (d *Driver) Size(ctx context.Context, queue string) (int, error) {
-	url, err := d.cfg.queueURL(queue)
+// Sizes returns the approximate numbers of messages in a queue.
+func (d *Driver) Sizes(ctx context.Context, name string) (queue.Sizes, error) {
+	url, err := d.cfg.queueURL(name)
 	if err != nil {
-		return 0, err
+		return queue.Sizes{}, err
 	}
-	names := []types.QueueAttributeName{
-		types.QueueAttributeNameApproximateNumberOfMessages,
-		types.QueueAttributeNameApproximateNumberOfMessagesDelayed,
-		types.QueueAttributeNameApproximateNumberOfMessagesNotVisible,
+	var sizes queue.Sizes
+	counts := map[types.QueueAttributeName]*int64{
+		types.QueueAttributeNameApproximateNumberOfMessages:           &sizes.Pending,
+		types.QueueAttributeNameApproximateNumberOfMessagesDelayed:    &sizes.Delayed,
+		types.QueueAttributeNameApproximateNumberOfMessagesNotVisible: &sizes.Reserved,
 	}
-	output, err := d.client.GetQueueAttributes(ctx, &sqs.GetQueueAttributesInput{QueueUrl: &url, AttributeNames: names})
+	output, err := d.client.GetQueueAttributes(ctx, &sqs.GetQueueAttributesInput{
+		QueueUrl:       &url,
+		AttributeNames: slices.Collect(maps.Keys(counts)),
+	})
 	if err != nil {
-		return 0, fmt.Errorf("plainsqs: get size of %s: %w", url, err)
+		return queue.Sizes{}, fmt.Errorf("plainsqs: get sizes of %s: %w", url, err)
 	}
-	size := 0
-	for _, name := range names {
-		count, err := strconv.Atoi(output.Attributes[string(name)])
-		if err != nil {
-			return 0, fmt.Errorf("plainsqs: get size of %s: %s: %w", url, name, err)
+	for attribute, count := range counts {
+		if *count, err = strconv.ParseInt(output.Attributes[string(attribute)], 10, 64); err != nil {
+			return queue.Sizes{}, fmt.Errorf("plainsqs: get sizes of %s: %s: %w", url, attribute, err)
 		}
-		size += count
 	}
-	return size, nil
+	return sizes, nil
 }
 
-// Clear deletes all messages in a queue. It returns the size before the delete.
-// SQS permits this only one time in 60 seconds.
-func (d *Driver) Clear(ctx context.Context, queue string) (int, error) {
-	size, err := d.Size(ctx, queue)
+// Clear deletes all messages in a queue. It returns the approximate number of
+// messages before the delete. SQS permits this only one time in 60 seconds.
+func (d *Driver) Clear(ctx context.Context, name string) (int64, error) {
+	sizes, err := d.Sizes(ctx, name)
 	if err != nil {
 		return 0, err
 	}
-	url, err := d.cfg.queueURL(queue)
+	url, err := d.cfg.queueURL(name)
 	if err != nil {
 		return 0, err
 	}
 	if _, err := d.client.PurgeQueue(ctx, &sqs.PurgeQueueInput{QueueUrl: &url}); err != nil {
 		return 0, fmt.Errorf("plainsqs: clear %s: %w", url, err)
 	}
-	return size, nil
+	return sizes.Total(), nil
 }
 
 // seconds rounds up, so SQS never waits less than the given time.

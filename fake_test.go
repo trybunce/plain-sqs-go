@@ -3,7 +3,6 @@ package plainsqs
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -14,10 +13,12 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/aws/aws-sdk-go-v2/service/sqs/types"
+	"github.com/aws/smithy-go"
 )
 
-// fakeVisibility is the visibility timeout of all fake queues.
-const fakeVisibility = 30 * time.Second
+// fakeVisibility is the visibility timeout of all fake queues, for a receive
+// request that does not set one.
+const fakeVisibility = 5 * time.Second
 
 // fakeSQS is an SQS in memory. It keeps receive counts, receipt handles and
 // visibility timeouts. As the real client does, it refuses a context that ended.
@@ -31,9 +32,9 @@ type fakeSQS struct {
 }
 
 type fakeMessage struct {
-	url, id, body string
-	receives      int
-	visibleAt     time.Time
+	url, id, body, group          string
+	receives                      int
+	sentAt, receivedAt, visibleAt time.Time
 }
 
 func (m *fakeMessage) receipt() string {
@@ -53,6 +54,8 @@ func (f *fakeSQS) SendMessage(ctx context.Context, in *sqs.SendMessageInput, _ .
 		url:       *in.QueueUrl,
 		id:        id,
 		body:      *in.MessageBody,
+		group:     aws.ToString(in.MessageGroupId),
+		sentAt:    time.Now(),
 		visibleAt: time.Now().Add(time.Duration(in.DelaySeconds) * time.Second),
 	})
 	return &sqs.SendMessageOutput{MessageId: &id}, nil
@@ -70,10 +73,17 @@ func (f *fakeSQS) ReceiveMessage(ctx context.Context, in *sqs.ReceiveMessageInpu
 			continue
 		}
 		m.receives++
-		m.visibleAt = time.Now().Add(fakeVisibility)
-		message := types.Message{MessageId: &m.id, Body: &m.body, ReceiptHandle: aws.String(m.receipt())}
-		if slices.Contains(in.MessageSystemAttributeNames, types.MessageSystemAttributeNameApproximateReceiveCount) {
-			message.Attributes = map[string]string{"ApproximateReceiveCount": strconv.Itoa(m.receives)}
+		m.receivedAt = time.Now()
+		m.visibleAt = m.receivedAt.Add(cmp.Or(time.Duration(in.VisibilityTimeout)*time.Second, fakeVisibility))
+		message := types.Message{MessageId: &m.id, Body: &m.body, ReceiptHandle: aws.String(m.receipt()), Attributes: map[string]string{}}
+		for name, value := range map[types.MessageSystemAttributeName]string{
+			types.MessageSystemAttributeNameApproximateReceiveCount: strconv.Itoa(m.receives),
+			types.MessageSystemAttributeNameSentTimestamp:           strconv.FormatInt(m.sentAt.UnixMilli(), 10),
+			types.MessageSystemAttributeNameMessageGroupId:          m.group,
+		} {
+			if value != "" && slices.Contains(in.MessageSystemAttributeNames, name) {
+				message.Attributes[string(name)] = value
+			}
 		}
 		return &sqs.ReceiveMessageOutput{Messages: []types.Message{message}}, nil
 	}
@@ -104,7 +114,14 @@ func (f *fakeSQS) ChangeMessageVisibility(ctx context.Context, in *sqs.ChangeMes
 	if err != nil {
 		return nil, err
 	}
-	f.messages[i].visibleAt = time.Now().Add(time.Duration(in.VisibilityTimeout) * time.Second)
+	m, visibleAt := f.messages[i], time.Now().Add(time.Duration(in.VisibilityTimeout)*time.Second)
+	if !m.visibleAt.After(time.Now()) {
+		return nil, &types.MessageNotInflight{}
+	}
+	if visibleAt.Sub(m.receivedAt) > 12*time.Hour {
+		return nil, invalidParameter("Total VisibilityTimeout for the message is beyond the limit [43200 seconds]")
+	}
+	m.visibleAt = visibleAt
 	return &sqs.ChangeMessageVisibilityOutput{}, nil
 }
 
@@ -148,9 +165,13 @@ func (f *fakeSQS) find(url, receipt string) (int, error) {
 		return m.url == url && m.receipt() == receipt
 	})
 	if i < 0 {
-		return 0, errors.New("ReceiptHandleIsInvalid")
+		return 0, &types.ReceiptHandleIsInvalid{}
 	}
 	return i, nil
+}
+
+func invalidParameter(message string) error {
+	return &smithy.GenericAPIError{Code: "InvalidParameterValue", Message: message}
 }
 
 // newTestDriver returns a driver with the default queue "updates". The queue

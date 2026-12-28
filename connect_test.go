@@ -178,10 +178,10 @@ func TestConnectOperations(t *testing.T) {
 	if _, err := driver.Dispatch(t.Context(), DispatcherJob{Delay: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
-	if size, err := driver.Clear(t.Context(), ""); err != nil || size != 1 {
-		t.Errorf("got size %d and error %v, want 1", size, err)
+	if count, err := driver.Clear(t.Context(), ""); err != nil || count != 1 {
+		t.Errorf("got %d messages and error %v, want 1", count, err)
 	}
-	if size, err := driver.Size(t.Context(), ""); err != nil || size != 0 {
-		t.Errorf("got size %d and error %v, want 0", size, err)
+	if sizes, err := driver.Sizes(t.Context(), ""); err != nil || sizes.Total() != 0 {
+		t.Errorf("got %+v and error %v, want an empty queue", sizes, err)
 	}
 }

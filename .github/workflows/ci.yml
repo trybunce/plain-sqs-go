@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        go: ["1.25", oldstable, stable] # 1.25 is the minimum in go.mod
+        go: ["1.27", stable] # 1.27 is the minimum in go.mod
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7

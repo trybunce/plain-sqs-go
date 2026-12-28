@@ -9,6 +9,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	"go.laravel.com/queue"
 )
 
 func TestNewNeedsDefaultHandler(t *testing.T) {
@@ -187,11 +188,15 @@ func newFilledDriver(t *testing.T, client *fakeSQS) *Driver {
 	return driver
 }
 
-func TestSize(t *testing.T) {
+func TestSizes(t *testing.T) {
 	driver := newFilledDriver(t, &fakeSQS{})
-	for name, want := range map[string]int{"": 3, "music": 1, "empty": 0} {
-		if got, err := driver.Size(t.Context(), name); err != nil || got != want {
-			t.Errorf("queue %q: got %d and error %v, want %d", name, got, err, want)
+	for name, want := range map[string]queue.Sizes{
+		"":      {Pending: 1, Delayed: 1, Reserved: 1},
+		"music": {Pending: 1},
+		"empty": {},
+	} {
+		if got, err := driver.Sizes(t.Context(), name); err != nil || got != want {
+			t.Errorf("queue %q: got %+v and error %v, want %+v", name, got, err, want)
 		}
 	}
 }
@@ -208,7 +213,7 @@ func TestClear(t *testing.T) {
 	}
 }
 
-func TestSizeAndClearErrors(t *testing.T) {
+func TestSizesAndClearErrors(t *testing.T) {
 	broken := errors.New("broken")
 	for _, operation := range []string{"GetQueueAttributes", "PurgeQueue"} {
 		client := &fakeSQS{errs: map[string]error{operation: broken}}

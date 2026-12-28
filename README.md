@@ -10,7 +10,7 @@ PHP and Go applications can use the same queues at the same time. The messages a
 go get github.com/trybunce/plain-sqs-go
 ```
 
-You need Go 1.25 or later.
+You need Go 1.27 or later.
 
 ## Send messages
 
