@@ -143,6 +143,7 @@ func TestPush(t *testing.T) {
 		{"failed job of PHP", `{"job":"H@handle","data":{"a":1},"uuid":"id-1"}`, `{"a":1}`},
 		{"failed job of PHP without data", `{"job":"H@handle","data":null,"uuid":"id-1"}`, `{"job":"H@handle","data":null,"uuid":"id-1"}`},
 		{"other JSON", `{"a":1,"group":"g","batch":2}`, `{"a":1,"group":"g","batch":2}`},
+		{"event of AWS", `{"version":"0","id":"1","data":{"a":1}}`, `{"version":"0","id":"1","data":{"a":1}}`},
 		{"text", `<xml/>`, `<xml/>`},
 	}
 	for _, test := range tests {

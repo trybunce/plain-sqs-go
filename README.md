@@ -84,7 +84,7 @@ The message has only the data of the job. This has some effects:
 
 - The receiver uses the job of the queue. Send a job only to a queue that has this job in `Handlers`.
 - The receiver uses the SQS message ID as the job ID.
-- A chain, a batch, a unique job and a debounced job return an error, because the receiver could not complete them. The log context, the trace and the language of the sender are not in the message.
+- A chain, a batch, a unique job, a debounced job and a job with the data `null` return an error, because the receiver could not complete them. The log context, the trace and the language of the sender are not in the message.
 - The maximum delay is 15 minutes. A FIFO queue does not accept a delay.
 - If your job has a field with the key `data`, the receiver gets only the value of this field.
 

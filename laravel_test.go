@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"reflect"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -233,34 +234,45 @@ func TestLaravelDispatch(t *testing.T) {
 	}
 }
 
-// A plain message would lose this part of the job, and nobody would see it.
+// If the driver sent these jobs, the receiver would lose a part of the job, and
+// nobody would see it.
 func TestLaravelDispatchErrors(t *testing.T) {
 	client := &fakeSQS{}
 	driver := newTestDriver(t, client)
 	q := newLaravelQueue(t, driver)
-	for name, dispatch := range map[string]func() error{
-		"chain": func() error {
-			_, err := q.Chain(musicJob{}, updateJob{}).Dispatch(t.Context())
+	push := func(payload string) error { return driver.Push(t.Context(), "music", []byte(payload), 0) }
+
+	tests := []struct {
+		name     string
+		dispatch func() error
+		want     string // a part of the error
+	}{
+		{"job without data", func() error {
+			return push(`{"version":1,"id":"1","job":"MusicJob","data":null}`)
+		}, "no data"},
+		{"chain", func() error {
+			_, err := q.OnQueue("music").Chain(musicJob{}, updateJob{}).Dispatch(t.Context())
 			return err
-		},
-		"batch": func() error { // Laravel Go needs a database for a batch
-			return driver.Push(t.Context(), "music", []byte(`{"version":1,"id":"1","job":"MusicJob","data":{},"batch":"2"}`), 0)
-		},
-		"unique job": func() error {
-			_, err := q.Dispatch(t.Context(), musicJob{options: &queue.Options{Unique: true}})
+		}, `"chain"`},
+		{"batch", func() error { // Laravel Go needs a database for a batch
+			return push(`{"version":1,"id":"1","job":"MusicJob","data":{},"batch":"2"}`)
+		}, `"batch"`},
+		{"unique job", func() error {
+			_, err := q.OnQueue("music").Dispatch(t.Context(), musicJob{options: &queue.Options{Unique: true}})
 			return err
-		},
-		"debounced job": func() error {
-			_, err := q.Dispatch(t.Context(), musicJob{options: &queue.Options{DebounceFor: time.Minute}})
+		}, `"unique"`},
+		{"debounced job", func() error {
+			_, err := q.OnQueue("music").Dispatch(t.Context(), musicJob{options: &queue.Options{DebounceFor: time.Minute}})
 			return err
-		},
-		"delay in a FIFO queue": func() error {
+		}, `"debounce_id"`},
+		{"delay in a FIFO queue", func() error {
 			_, err := q.OnQueue("music.fifo").Delay(time.Minute).Dispatch(t.Context(), musicJob{})
 			return err
-		},
-	} {
-		if err := dispatch(); err == nil {
-			t.Errorf("%s: got no error", name)
+		}, "DelaySeconds"},
+	}
+	for _, test := range tests {
+		if err := test.dispatch(); err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: got the error %v, want %s", test.name, err, test.want)
 		}
 	}
 	if len(client.sent) != 0 {
