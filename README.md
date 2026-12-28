@@ -72,6 +72,7 @@ go run . queue:work sqs-plain --queue=music,updates --concurrency=8
 - Each delivery is one try, also after `queue.Release`. The default is 1 try. If a job uses `queue.Release`, set `Tries` or `RetryFor`.
 - SQS can deliver a message more than one time. The job must accept a message that it already handled.
 - If Laravel Go cannot read a message, the job fails immediately, and `failed_jobs` keeps the message.
+- If you change the job of a queue in `Handlers`, `queue:retry` returns an error for the older failed jobs of this queue. First change the value of `job` in their column `payload`.
 
 ## Send messages
 
@@ -82,7 +83,8 @@ _, err := queue.OnConnection("sqs-plain").OnQueue("music").Dispatch(ctx, MusicJo
 
 The message has only the data of the job. This has some effects:
 
-- The receiver uses the job of the queue. Send a job only to a queue that has this job in `Handlers`.
+- The receiver runs the job of the queue. If you send a different job to the queue, you get an error. If a different application reads the queue, add your job to `Handlers` too.
+- Do not set `QUEUE_CONNECTION` to this connection. Laravel Go sends mail, notifications and broadcasts to the default connection, and they would get this error.
 - The receiver uses the SQS message ID as the job ID.
 - A chain, a batch, a unique job, a debounced job and a job with the data `null` return an error, because the receiver could not complete them. The log context, the trace and the language of the sender are not in the message.
 - The maximum delay is 15 minutes. A FIFO queue does not accept a delay.

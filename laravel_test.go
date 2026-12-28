@@ -203,27 +203,31 @@ func TestWorkerFailsUnreadableMessage(t *testing.T) {
 
 func TestLaravelDispatch(t *testing.T) {
 	musicURL, fifoURL := aws.String(testPrefix+"/music"), aws.String(testPrefix+"/music.fifo")
+	song := musicJob{Music: "Sail"}
 	tests := []struct {
 		name  string
+		job   any
 		route func(*queue.Queue) *queue.Queue
 		want  sqs.SendMessageInput
 	}{
-		{"default queue of the connection", func(q *queue.Queue) *queue.Queue { return q },
+		{"default queue of the connection", updateJob{Music: "Sail"}, func(q *queue.Queue) *queue.Queue { return q },
 			sqs.SendMessageInput{QueueUrl: aws.String(testPrefix + "/updates")}},
-		{"queue, delay and group", func(q *queue.Queue) *queue.Queue { return q.OnQueue("music").Delay(time.Minute).OnGroup("artist-7") },
+		{"queue, delay and group", song, func(q *queue.Queue) *queue.Queue {
+			return q.OnQueue("music").Delay(time.Minute).OnGroup("artist-7")
+		},
 			sqs.SendMessageInput{QueueUrl: musicURL, DelaySeconds: 60, MessageGroupId: aws.String("artist-7")}},
-		{"FIFO queue", func(q *queue.Queue) *queue.Queue {
+		{"FIFO queue", song, func(q *queue.Queue) *queue.Queue {
 			return q.OnQueue("music.fifo").OnGroup("artist-7").DeduplicationID("play-1")
 		},
 			sqs.SendMessageInput{QueueUrl: fifoURL, MessageGroupId: aws.String("artist-7"), MessageDeduplicationId: aws.String("play-1")}},
-		{"FIFO queue without a group", func(q *queue.Queue) *queue.Queue { return q.OnQueue("music.fifo").DeduplicationID("play-1") },
+		{"FIFO queue without a group", song, func(q *queue.Queue) *queue.Queue { return q.OnQueue("music.fifo").DeduplicationID("play-1") },
 			sqs.SendMessageInput{QueueUrl: fifoURL, MessageGroupId: aws.String("music.fifo"), MessageDeduplicationId: aws.String("play-1")}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			client := &fakeSQS{}
 			q := test.route(newLaravelQueue(t, newTestDriver(t, client)))
-			if _, err := q.Dispatch(t.Context(), musicJob{Music: "Sail"}); err != nil {
+			if _, err := q.Dispatch(t.Context(), test.job); err != nil {
 				t.Fatal(err)
 			}
 			test.want.MessageBody = aws.String(`{"music":"Sail"}`)
@@ -234,8 +238,8 @@ func TestLaravelDispatch(t *testing.T) {
 	}
 }
 
-// If the driver sent these jobs, the receiver would lose a part of the job, and
-// nobody would see it.
+// If the driver sent these jobs, the receiver would lose a part of the job or run a
+// different job, and nobody would see it.
 func TestLaravelDispatchErrors(t *testing.T) {
 	client := &fakeSQS{}
 	driver := newTestDriver(t, client)
@@ -247,6 +251,10 @@ func TestLaravelDispatchErrors(t *testing.T) {
 		dispatch func() error
 		want     string // a part of the error
 	}{
+		{"job of a different queue", func() error {
+			_, err := q.OnQueue("music").Dispatch(t.Context(), updateJob{})
+			return err
+		}, `the job of the queue music is "MusicJob"`},
 		{"job without data", func() error {
 			return push(`{"version":1,"id":"1","job":"MusicJob","data":null}`)
 		}, "no data"},

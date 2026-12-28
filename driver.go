@@ -157,8 +157,10 @@ func (d *Driver) send(ctx context.Context, url, body string, options DispatcherJ
 // can also give it the payload of a failed job of the PHP package. If the payload is
 // not a job, Push sends the full payload.
 //
-// Push returns an error for a job without data, a chain, a batch, a unique job and
-// a debounced job, because the receiver could not complete them.
+// Push returns an error for a job that is not the job of the queue, because the
+// receiver would run a different job. It also returns an error for a job without
+// data, a chain, a batch, a unique job and a debounced job, because the receiver
+// could not complete them.
 func (d *Driver) Push(ctx context.Context, name string, payload []byte, delay time.Duration) error {
 	url, err := d.cfg.queueURL(name)
 	if err != nil {
@@ -166,6 +168,10 @@ func (d *Driver) Push(ctx context.Context, name string, payload []byte, delay ti
 	}
 	options := DispatcherJob{Delay: delay}
 	if job := fields(payload); isset(job["version"]) && isset(job["job"]) { // from Laravel Go, not from PHP
+		if handler := d.cfg.handlerName(url); text(job["job"]) != handler {
+			return fmt.Errorf("plainsqs: the job of the queue %s is %q, not %s: use a different queue or connection, or change Config.Handlers",
+				queueName(url), handler, job["job"])
+		}
 		if !isset(job["data"]) {
 			return fmt.Errorf("plainsqs: the job %s has no data", job["job"])
 		}

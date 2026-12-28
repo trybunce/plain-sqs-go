@@ -14,6 +14,7 @@ This package is a port of [dusterio/laravel-plain-sqs](https://github.com/duster
 | `config/queue.php` | Go |
 |---|---|
 | name of the connection | the name in `app.QueueConnection` |
+| `default` | Do not use this connection as the default connection. Laravel Go also sends mail, notifications and broadcasts to it, and the driver returns an error for them. |
 | `queue` | `Queue` in `queue.Connection`. If you use `driver.Dispatch`, set also `Config.Queue`. |
 | `key`, `secret` | `Config.Key`, `Config.Secret` |
 | `token` | `Config.Token`, for temporary credentials; the PHP package does not support it |
@@ -68,7 +69,8 @@ You can keep the PHP class names. Return the same name from `JobName`, for examp
 | 7 | The table `failed_jobs` has the columns `uuid` and `exception`. | The table of Laravel Go has the columns `job_id` and `error`. | If the applications share a database, set `DB_QUEUE_FAILED_TABLE` to a different name in Go. |
 | 8 | An empty `key` or `secret` does not work ([#68](https://github.com/dusterio/laravel-plain-sqs/pull/68)). | `Connect` uses the default AWS credential chain. | Nothing. |
 | 9 | If the receive call of a queue fails, the worker does not look in the queues after it. | The worker looks in the next queue, and the error goes to the log. | Nothing. |
-| 10 | An AWS SDK from before November 2023 sends requests to the host in `prefix` ([aws-sdk-php #2823](https://github.com/aws/aws-sdk-php/pull/2823)). | The SDK sends requests to the AWS endpoint of the region. | For a VPC endpoint or a local SQS, set `Endpoint`. |
+| 10 | If you send a mail or a different job to this connection, the handler of the queue gets it as data. | The dispatch returns an error. | Add each job that you send to `Handlers`, also if a different application reads the queue. |
+| 11 | An AWS SDK from before November 2023 sends requests to the host in `prefix` ([aws-sdk-php #2823](https://github.com/aws/aws-sdk-php/pull/2823)). | The SDK sends requests to the AWS endpoint of the region. | For a VPC endpoint or a local SQS, set `Endpoint`. |
 
 These things can look like errors, but they are the same in PHP and Go:
 

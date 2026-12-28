@@ -178,14 +178,14 @@ func invalidParameter(message string) error {
 	return &smithy.GenericAPIError{Code: "InvalidParameterValue", Message: message}
 }
 
-// newTestDriver returns a driver with the default queue "updates". The queue
-// "music" has the handler MusicJob.
+// newTestDriver returns a driver with the default queue "updates". The queues
+// "music" and "music.fifo" have the handler MusicJob.
 func newTestDriver(t *testing.T, client SQSAPI) *Driver {
 	t.Helper()
 	driver, err := New(client, Config{
 		Prefix:         testPrefix,
 		Queue:          "updates",
-		Handlers:       map[string]string{"music": "MusicJob"},
+		Handlers:       map[string]string{"music": "MusicJob", "music.fifo": "MusicJob"},
 		DefaultHandler: `App\Jobs\HandlerJob`,
 	})
 	if err != nil {
