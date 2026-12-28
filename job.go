@@ -37,9 +37,11 @@ func newJob(client SQSAPI, queueURL, name, handler string, message types.Message
 	if j.attempts, err = strconv.Atoi(message.Attributes["ApproximateReceiveCount"]); err != nil {
 		return nil, fmt.Errorf("plainsqs: message %s has no ApproximateReceiveCount: %w", j.id(), err)
 	}
-	sent, err := strconv.ParseInt(message.Attributes["SentTimestamp"], 10, 64)
+	// RetryFor of a job counts from this time. SentTimestamp would be wrong: after a
+	// long stop of all workers, the old messages would fail and their jobs not run.
+	firstReceive, err := strconv.ParseInt(message.Attributes["ApproximateFirstReceiveTimestamp"], 10, 64)
 	if err != nil {
-		return nil, fmt.Errorf("plainsqs: message %s has no SentTimestamp: %w", j.id(), err)
+		return nil, fmt.Errorf("plainsqs: message %s has no ApproximateFirstReceiveTimestamp: %w", j.id(), err)
 	}
 
 	body := aws.ToString(message.Body)
@@ -53,7 +55,7 @@ func newJob(client SQSAPI, queueURL, name, handler string, message types.Message
 		ID:           j.id(),
 		Job:          handler,
 		Data:         data,
-		DispatchedAt: sent / 1000,
+		DispatchedAt: firstReceive / 1000,
 		Group:        message.Attributes["MessageGroupId"],
 	})
 	if err != nil { // the body has the maximum depth of JSON in Go, and the job adds one level

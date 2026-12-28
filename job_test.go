@@ -29,14 +29,14 @@ func reserve(t *testing.T, driver *Driver, queues ...string) queue.Reserved {
 }
 
 func TestReserve(t *testing.T) {
-	const updateJob = `{"version":1,"id":"id-1","job":"App\\Jobs\\HandlerJob","data":{"a":1},"dispatched_at":946684800}`
+	const updateJob = `{"version":1,"id":"id-1","job":"App\\Jobs\\HandlerJob","data":{"a":1},"dispatched_at":946684860}`
 	tests := []struct{ name, queue, group, body, payload string }{
 		{"plain message", "updates", "", `{"a":1}`, updateJob},
 		{"message with data", "updates", "", `{"event":"e","data":{"a":1}}`, updateJob},
 		{"queue with its own handler", "music", "", `{"a":1}`,
-			`{"version":1,"id":"id-1","job":"MusicJob","data":{"a":1},"dispatched_at":946684800}`},
+			`{"version":1,"id":"id-1","job":"MusicJob","data":{"a":1},"dispatched_at":946684860}`},
 		{"message group", "music", "artist-7", `{"a":1}`,
-			`{"version":1,"id":"id-1","job":"MusicJob","data":{"a":1},"dispatched_at":946684800,"group":"artist-7"}`},
+			`{"version":1,"id":"id-1","job":"MusicJob","data":{"a":1},"dispatched_at":946684860,"group":"artist-7"}`},
 		// Laravel Go cannot read these payloads. It fails the job and keeps the payload.
 		{"null", "updates", "", "null", "null"},
 		{"not JSON", "updates", "", "<xml/>", "<xml/>"},
@@ -51,7 +51,7 @@ func TestReserve(t *testing.T) {
 				client.send(t, test.queue, test.body)
 				client.messages[0].group = test.group
 				driver := newTestDriver(t, client)
-				time.Sleep(time.Minute)
+				time.Sleep(time.Minute) // the message waits for its first delivery
 
 				job := reserve(t, driver, test.queue)
 				if got := string(job.Payload()); got != test.payload {
@@ -166,7 +166,7 @@ func TestReserveErrors(t *testing.T) {
 	}
 
 	// Without these attributes, Tries and RetryFor of a job have no effect.
-	for _, name := range []types.MessageSystemAttributeName{"ApproximateReceiveCount", "SentTimestamp"} {
+	for _, name := range []types.MessageSystemAttributeName{"ApproximateReceiveCount", "ApproximateFirstReceiveTimestamp"} {
 		client := &fakeSQS{}
 		client.send(t, "music", `{}`)
 		if job, err := newTestDriver(t, noAttribute{client, name}).Reserve(t.Context(), []string{"music"}); job != nil || err == nil {

@@ -70,6 +70,7 @@ go run . queue:work sqs-plain --queue=music,updates --concurrency=8
 - Write a `json` tag for each field, because the letter case of the keys must be the same.
 - If the data is not an object, or if it can have different forms, give the job the methods `MarshalJSON` and `UnmarshalJSON`.
 - Each delivery is one try, also after `queue.Release`. The default is 1 try. If a job uses `queue.Release`, set `Tries` or `RetryFor`.
+- `RetryFor` counts from the first delivery, not from the time when the message went into the queue.
 - SQS can deliver a message more than one time. The job must accept a message that it already handled.
 - When a job fails for the last time, Laravel Go deletes the message from SQS, and only the table `failed_jobs` keeps it. The migration `queue.CreateTables` makes this table. Without a database and this table, the message is lost.
 - If Laravel Go cannot read a message, the job fails immediately.

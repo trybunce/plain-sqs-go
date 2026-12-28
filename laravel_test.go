@@ -176,15 +176,19 @@ func TestWorkerRenewsReservation(t *testing.T) {
 	})
 }
 
-// RetryFor counts from the time when SQS got the message.
+// RetryFor counts from the first delivery, so an old message runs after a long stop
+// of all workers.
 func TestWorkerRetryFor(t *testing.T) {
 	for age, want := range map[time.Duration]queue.Outcome{59 * time.Minute: queue.Succeeded, 61 * time.Minute: queue.Failed} {
 		synctest.Test(t, func(t *testing.T) {
 			client := &fakeSQS{}
 			client.send(t, "updates", `{}`)
+			driver := newTestDriver(t, client)
+			time.Sleep(24 * time.Hour)
+			reserve(t, driver, "updates") // its worker crashes
 			time.Sleep(age)
-			if got := work(t, newTestDriver(t, client), "updates", func(context.Context, string) error { return nil }); got != want {
-				t.Errorf("age %s: got the outcome %q, want %q", age, got, want)
+			if got := work(t, driver, "updates", func(context.Context, string) error { return nil }); got != want {
+				t.Errorf("%s after the first delivery: got the outcome %q, want %q", age, got, want)
 			}
 		})
 	}

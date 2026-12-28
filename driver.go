@@ -233,7 +233,7 @@ func (d *Driver) receive(ctx context.Context, name string) (*job, error) {
 		VisibilityTimeout: seconds(queue.Lease),
 		MessageSystemAttributeNames: []types.MessageSystemAttributeName{
 			types.MessageSystemAttributeNameApproximateReceiveCount,
-			types.MessageSystemAttributeNameSentTimestamp,
+			types.MessageSystemAttributeNameApproximateFirstReceiveTimestamp,
 			types.MessageSystemAttributeNameMessageGroupId,
 		},
 	})

@@ -33,9 +33,9 @@ type fakeSQS struct {
 }
 
 type fakeMessage struct {
-	url, id, body, group          string
-	receives                      int
-	sentAt, receivedAt, visibleAt time.Time
+	url, id, body, group                   string
+	receives                               int
+	firstReceivedAt, receivedAt, visibleAt time.Time
 }
 
 func (m *fakeMessage) receipt() string {
@@ -59,7 +59,6 @@ func (f *fakeSQS) SendMessage(ctx context.Context, in *sqs.SendMessageInput, _ .
 		id:        id,
 		body:      *in.MessageBody,
 		group:     aws.ToString(in.MessageGroupId),
-		sentAt:    time.Now(),
 		visibleAt: time.Now().Add(time.Duration(in.DelaySeconds) * time.Second),
 	})
 	return &sqs.SendMessageOutput{MessageId: &id}, nil
@@ -78,12 +77,15 @@ func (f *fakeSQS) ReceiveMessage(ctx context.Context, in *sqs.ReceiveMessageInpu
 		}
 		m.receives++
 		m.receivedAt = time.Now()
+		if m.receives == 1 {
+			m.firstReceivedAt = m.receivedAt
+		}
 		m.visibleAt = m.receivedAt.Add(cmp.Or(time.Duration(in.VisibilityTimeout)*time.Second, fakeVisibility))
 		message := types.Message{MessageId: &m.id, Body: &m.body, ReceiptHandle: aws.String(m.receipt()), Attributes: map[string]string{}}
 		for name, value := range map[types.MessageSystemAttributeName]string{
-			types.MessageSystemAttributeNameApproximateReceiveCount: strconv.Itoa(m.receives),
-			types.MessageSystemAttributeNameSentTimestamp:           strconv.FormatInt(m.sentAt.UnixMilli(), 10),
-			types.MessageSystemAttributeNameMessageGroupId:          m.group,
+			types.MessageSystemAttributeNameApproximateReceiveCount:          strconv.Itoa(m.receives),
+			types.MessageSystemAttributeNameApproximateFirstReceiveTimestamp: strconv.FormatInt(m.firstReceivedAt.UnixMilli(), 10),
+			types.MessageSystemAttributeNameMessageGroupId:                   m.group,
 		} {
 			if value != "" && slices.Contains(in.MessageSystemAttributeNames, name) {
 				message.Attributes[string(name)] = value
