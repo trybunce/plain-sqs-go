@@ -36,7 +36,7 @@ func register(app *laravel.Registrar) error {
 }
 ```
 
-- `Handlers` maps a queue name to a job name. All other queues use `DefaultHandler`.
+- `Handlers` maps a queue name to a job name. A queue URL and an empty job name give an error. All other queues use `DefaultHandler`.
 - `Connect` uses the default AWS credential chain: environment variables, shared files, or an IAM role. For static credentials, set `Key` and `Secret`. If you have an `*sqs.Client`, use `New`, and give the client an HTTP timeout of 30 seconds.
 
 ## Receive messages

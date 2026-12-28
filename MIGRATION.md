@@ -71,6 +71,7 @@ You can keep the PHP class names. Return the same name from `JobName`, for examp
 | 9 | If the receive call of a queue fails, the worker does not look in the queues after it. | The worker looks in the next queue, and the error goes to the log. | Nothing. |
 | 10 | If you send a mail or a different job to this connection, the handler of the queue gets it as data. | The dispatch returns an error. | Add each job that you send to `Handlers`, also if a different application reads the queue. |
 | 11 | An AWS SDK from before November 2023 sends requests to the host in `prefix` ([aws-sdk-php #2823](https://github.com/aws/aws-sdk-php/pull/2823)). | The SDK sends requests to the AWS endpoint of the region. | For a VPC endpoint or a local SQS, set `Endpoint`. |
+| 12 | If a key of `handlers` is a queue URL, the default handler gets the messages of this queue, and you see no error. | `Connect` and `New` return an error, also for an empty job name. | Use the queue name in `Handlers`. |
 
 These things can look like errors, but they are the same in PHP and Go:
 

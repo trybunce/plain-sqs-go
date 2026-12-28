@@ -12,9 +12,18 @@ import (
 	"go.laravel.com/queue"
 )
 
-func TestNewNeedsDefaultHandler(t *testing.T) {
-	if _, err := New(&fakeSQS{}, Config{}); err == nil {
-		t.Error("got no error")
+// Without these errors, a queue would run the wrong job or no job.
+func TestNewErrors(t *testing.T) {
+	for name, cfg := range map[string]Config{
+		"no default handler": {},
+		"queue URL":          {DefaultHandler: "HandlerJob", Handlers: map[string]string{testPrefix + "/music": "MusicJob"}},
+		"queue ARN":          {DefaultHandler: "HandlerJob", Handlers: map[string]string{"arn:aws:sqs:eu-west-1:123456789012:music": "MusicJob"}},
+		"account and queue":  {DefaultHandler: "HandlerJob", Handlers: map[string]string{"123456789012/music": "MusicJob"}},
+		"no job name":        {DefaultHandler: "HandlerJob", Handlers: map[string]string{"music": ""}},
+	} {
+		if _, err := New(&fakeSQS{}, cfg); err == nil {
+			t.Errorf("%s: got no error", name)
+		}
 	}
 }
 

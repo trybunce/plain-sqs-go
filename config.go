@@ -30,7 +30,7 @@ type Config struct {
 	Queue string
 
 	// Handlers maps a queue name to a job name. The method JobName of the job
-	// returns this name.
+	// returns this name. A queue URL gives an error.
 	Handlers map[string]string
 
 	// DefaultHandler is the job name for a queue that is not in Handlers.

@@ -27,6 +27,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -65,6 +66,14 @@ type Driver struct {
 func New(client SQSAPI, cfg Config) (*Driver, error) {
 	if cfg.DefaultHandler == "" {
 		return nil, errors.New("plainsqs: Config.DefaultHandler is empty")
+	}
+	for name, job := range cfg.Handlers {
+		if strings.ContainsAny(name, "/:") { // it never matches, so the default job would run
+			return nil, fmt.Errorf("plainsqs: Config.Handlers: %q is a URL or an ARN: use the queue name", name)
+		}
+		if job == "" {
+			return nil, fmt.Errorf("plainsqs: Config.Handlers: the queue %q has no job name", name)
+		}
 	}
 	if err := checkFormat(payloadVersion); err != nil {
 		return nil, err
