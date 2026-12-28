@@ -100,7 +100,7 @@ _, err := driver.Dispatch(ctx, plainsqs.DispatcherJob{Data: song, Queue: "music"
 ## Queue settings
 
 - **Visibility timeout:** the driver does not use this setting. It reserves a message for 60 seconds, and the worker renews this time while the job runs.
-- **Receive message wait time:** if a worker has more than one queue, keep it at 0, or use one worker for each queue. If it is 20 seconds, the worker waits 20 seconds at an empty queue before it looks in the next queue.
+- **Receive message wait time:** if a worker has more than one queue, keep it at 0, or use one worker for each queue. If it is 20 seconds, the worker waits 20 seconds at an empty queue before it looks in the next queue. After a stop signal, the worker also completes this wait before it stops.
 - **Dead-letter queue:** set its maximum receive count higher than `Tries`. If it is not higher, SQS can move a message before the job fails.
 - **Permissions:** the worker needs `sqs:ReceiveMessage`, `sqs:DeleteMessage` and `sqs:ChangeMessageVisibility`. To send, you need `sqs:SendMessage`. The command `queue:clear` needs `sqs:GetQueueAttributes` and `sqs:PurgeQueue`.
 

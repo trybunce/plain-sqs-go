@@ -187,9 +187,15 @@ func (d *Driver) Push(ctx context.Context, name string, payload []byte, delay ti
 //
 // If the message is null or is not valid JSON, the worker gets the text as it is.
 // Laravel Go cannot read it, so the job fails, and failed_jobs keeps the text.
+//
+// If ctx ends, Reserve completes the request in progress. SQS counts a delivery as
+// a try, also if nobody gets the answer, and the default is only one try.
 func (d *Driver) Reserve(ctx context.Context, queues []string) (queue.Reserved, error) {
 	for _, name := range queues {
-		job, err := d.receive(ctx, name)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		job, err := d.receive(context.WithoutCancel(ctx), name)
 		if err != nil {
 			return nil, err
 		}

@@ -1,6 +1,7 @@
 package plainsqs
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"testing"
@@ -75,6 +76,38 @@ func TestReserveOrder(t *testing.T) {
 	}
 	if job, err := driver.Reserve(t.Context(), []string{"music", "updates"}); job != nil || err != nil {
 		t.Errorf("got %v and %v from empty queues, want nil and nil", job, err)
+	}
+}
+
+// stoppedSQS gets the stop signal after it counted the delivery. As the real
+// client does, it then returns no message if the context of the request ended.
+type stoppedSQS struct {
+	*fakeSQS
+	stop context.CancelFunc
+}
+
+func (s stoppedSQS) ReceiveMessage(ctx context.Context, in *sqs.ReceiveMessageInput, _ ...func(*sqs.Options)) (*sqs.ReceiveMessageOutput, error) {
+	out, err := s.fakeSQS.ReceiveMessage(ctx, in)
+	s.stop()
+	return out, cmp.Or(err, ctx.Err())
+}
+
+// The default is one try. If the stop used this try, the job would never run.
+func TestReserveAtStop(t *testing.T) {
+	client := &fakeSQS{}
+	client.send(t, "music", `{}`)
+	client.send(t, "music", `{}`)
+	ctx, stop := context.WithCancel(t.Context())
+	driver := newTestDriver(t, stoppedSQS{client, stop})
+
+	if job, err := driver.Reserve(ctx, []string{"music"}); job == nil || err != nil {
+		t.Errorf("got %v and %v during the stop, want a job", job, err)
+	}
+	if job, err := driver.Reserve(ctx, []string{"music"}); job != nil || !errors.Is(err, context.Canceled) {
+		t.Errorf("got %v and %v after the stop, want %v", job, err, context.Canceled)
+	}
+	if got := len(client.received); got != 1 {
+		t.Errorf("got %d requests, want 1", got)
 	}
 }
 
